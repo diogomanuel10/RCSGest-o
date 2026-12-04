@@ -8233,6 +8233,135 @@ details[open] .plan-section__title::before { transform: rotate(90deg); }
   flex-wrap: wrap;
 }
 
+/* Treino criado pelo Claude (src/views/treino-ia.js) */
+.tia-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.9rem;
+}
+.tia-modal {
+  width: min(560px, 96vw);
+}
+.tia-body {
+  display: grid;
+  gap: 1rem;
+}
+.tia-field {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tia-label {
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0;
+}
+.tia-advice {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  border-left: 3px solid var(--info);
+  background: var(--info-bg);
+  color: var(--info-ink);
+  border-radius: 0.375rem;
+  font-size: 0.88rem;
+}
+.tia-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.tia-chip {
+  min-height: 36px;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface, #fff);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.tia-chip:hover {
+  border-color: var(--navy);
+}
+.tia-chip[aria-pressed="true"] {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: #fff;
+}
+.tia-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.tia-chip:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.tia-free {
+  margin-top: 0.2rem;
+}
+.tia-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.tia-hint {
+  margin: -0.4rem 0 0;
+  font-size: 0.82rem;
+}
+.tia-error {
+  margin: 0;
+  color: var(--danger-ink);
+  font-size: 0.88rem;
+}
+.tia-int {
+  margin-left: 0.25rem;
+  vertical-align: 0.1em;
+}
+.tia-anim {
+  margin: 0.3rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.tia-anim--busy::before {
+  content: '';
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  background: var(--info);
+  animation: tia-pulse 1.2s ease-in-out infinite;
+}
+.tia-anim--failed {
+  color: var(--warn-ink);
+}
+.tia-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--navy);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+@keyframes tia-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tia-anim--busy::before { animation: none; }
+}
+@media (hover: none) {
+  .tia-chip { min-height: 44px; }
+  .tia-link { min-height: 44px; }
+}
+
 /* Avaliação pós treino */
 .tp-field {
   margin-bottom: 1.35rem;

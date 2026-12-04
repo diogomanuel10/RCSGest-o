@@ -163,3 +163,49 @@ export function planReplaceOps(oldIds, newRows) {
   if (oldIds?.length) ops.push({ op: 'delete', ids: oldIds });
   return ops;
 }
+
+// --- Formulário e troca ------------------------------------------------------
+
+const minutesOf = (t) => {
+  const m = String(t || '').match(/^(\d{1,2}):(\d{2})/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+// O que o formulário "Criar com o Claude" traz já preenchido. A intensidade e
+// os aspetos NÃO: são a decisão do treinador. As atletas são o plantel menos
+// quem avisou que não vem; a duração sai do evento, se ele tiver hora de fim.
+export function defaultFormValues(event, plan, { rosterCount = 0, notComingCount = 0 } = {}) {
+  const start = minutesOf(event?.time);
+  const end = minutesOf(event?.end_time);
+  return {
+    intensity: null,
+    focus: [],
+    duration_min: start != null && end != null && end > start ? end - start : null,
+    athletes: Math.max(0, rosterCount - notComingCount),
+    material: plan?.material || '',
+  };
+}
+
+const CATEGORY_KEYS = ['aquecimento', 'tecnica', 'tatica', 'situacao', 'retorno', 'outro'];
+
+// Um bloco do plano -> o formato que o servidor valida (para pedir a animação
+// ou a troca). Um bloco escrito à mão pode não ter intensidade nem duração:
+// leva valores neutros, em vez de o pedido ser recusado por falta deles.
+export function itemToBlock(item) {
+  const d = parseDescription(item?.description);
+  return {
+    name: String(item?.name || '').trim() || 'Exercício',
+    category: CATEGORY_KEYS.includes(item?.category) ? item.category : 'outro',
+    duration_min: Number.isInteger(item?.duration_min) && item.duration_min > 0 ? item.duration_min : 10,
+    intensity: INTENSITY_LABEL[item?.intensity] ? item.intensity : 'media',
+    objective: item?.objective || '',
+    organization: item?.organization || '',
+    reps: item?.reps || '',
+    material: item?.material || '',
+    desenvolvimento: d.Desenvolvimento || '',
+    pontos_chave: stripBullets(d['Pontos-chave']),
+    progressao: d['Progressão'] || '',
+    simplificacao: d['Simplificação'] || '',
+    limitadas: d['Se houver limitadas'] || '',
+  };
+}

@@ -14,7 +14,10 @@ import {
   upsertTrainingEvaluation,
   upsertPlayerEval,
   dbErrorMessage,
+  aiTrainingAvailable,
 } from '../store.js';
+import { openAiTrainingForm, openSwapDialog, animateMissing, animationStatus, subscribeAnimations } from './treino-ia.js';
+import { INTENSITY_LABEL } from '../training-ai-core.js';
 import { esc, safeUrl, linkHost } from '../ui.js';
 import { openModal, confirmDialog, wireDialog } from '../modal.js';
 import { canEdit } from '../permissions.js';
@@ -59,7 +62,12 @@ export function openTrainingPlan(eventId) {
   overlay.className = 'modal-overlay tp-overlay';
   overlay.innerHTML = buildShell(event);
 
-  const close = wireDialog(overlay);
+  // As animações do Claude chegam depois do treino, bloco a bloco: enquanto o
+  // plano está aberto, cada uma que chega re-desenha o separador.
+  const unsubscribe = subscribeAnimations(() => {
+    if (activeTab === 'plan' && overlay.isConnected) paintTab();
+  });
+  const close = wireDialog(overlay, { onClose: unsubscribe });
   overlay.querySelector('[data-tp-close]').addEventListener('click', close);
 
   const body = overlay.querySelector('[data-tp-body]');
@@ -127,12 +135,18 @@ function paintPlanTab(body, eventId) {
         .sort((a, b) => a.position - b.position)
     : [];
   const canWrite = canEdit('training_plans');
-
+  const canAI = canWrite && aiTrainingAvailable(event);
   body.innerHTML = `
     <div class="tp-pane">
+      ${canAI
+        ? `<div class="tia-cta">
+             <button class="btn btn--primary btn--sm" data-ai-create type="button">✨ Criar com o Claude</button>
+             ${plan?.intensity ? `<span class="badge badge--${INTENSITY_BADGE[plan.intensity] || 'muted'}">Intensidade ${esc((INTENSITY_LABEL[plan.intensity] || '').toLowerCase())}</span>` : ''}
+           </div>`
+        : ''}
       ${renderTotalizer(items, event)}
       ${renderPlanHeader(plan, canWrite)}
-      ${renderItemList(items, canWrite, canEdit('exercises'))}
+      ${renderItemList(items, canWrite, canEdit('exercises'), canAI)}
       ${canWrite
         ? `<div class="tp-add">
              <button class="btn btn--primary btn--sm" data-add-item type="button">+ Adicionar exercício</button>
@@ -146,6 +160,17 @@ function paintPlanTab(body, eventId) {
   `;
 
   if (!canWrite) return;
+
+  body.querySelector('[data-ai-create]')?.addEventListener('click', () => {
+    openAiTrainingForm(eventId, { onDone: () => paintPlanTab(body, eventId) });
+  });
+  body.querySelectorAll('[data-ai-swap]').forEach((btn) => {
+    const item = state.trainingPlanItems.find((i) => i.id === btn.dataset.aiSwap);
+    if (item) btn.addEventListener('click', () => openSwapDialog(eventId, item, { onDone: () => paintPlanTab(body, eventId) }));
+  });
+  body.querySelectorAll('[data-ai-animate]').forEach((btn) => {
+    btn.addEventListener('click', () => animateMissing(eventId, [btn.dataset.aiAnimate]));
+  });
 
   body.querySelector('[data-edit-header]')?.addEventListener('click', () => {
     openModal({
@@ -225,6 +250,11 @@ function paintPlanTab(body, eventId) {
           reps:         ex.reps         ?? null,
           description:  ex.description  ?? null,
           link_url:     ex.link_url     ?? null,
+          // A intensidade, a animação e o material vêm com a cópia — só
+          // depois da migração, que é quando as colunas existem.
+          ...(state.aiTrainingReady
+            ? { intensity: ex.intensity ?? null, animation: ex.animation ?? null, material: ex.material ?? null }
+            : {}),
           position:     items.length ? Math.max(...items.map((i) => i.position)) + 1 : 0,
         });
         paintPlanTab(body, eventId);
@@ -429,7 +459,25 @@ function renderPlanHeader(plan, canWrite) {
   `;
 }
 
-function renderItemList(items, canWrite, canLibrary = false) {
+const INTENSITY_BADGE = { maxima: 'danger', alta: 'warn', media: 'info', baixa: 'ok' };
+
+// O que o bloco diz sobre a sua animação. Pronta não diz nada (a apresentação
+// mostra-a); a desenhar e falhada dizem-se, com a saída ao lado.
+function animationLine(item, canAI) {
+  const status = animationStatus(item.id);
+  if (status === 'a-desenhar') return '<p class="tia-anim tia-anim--busy">A desenhar a animação…</p>';
+  if (!canAI) return '';
+  if (status === 'falhou') {
+    return `<p class="tia-anim tia-anim--failed">Animação indisponível ·
+      <button class="tia-link" type="button" data-ai-animate="${item.id}">Tentar de novo</button></p>`;
+  }
+  if (status === 'nenhuma') {
+    return `<p class="tia-anim"><button class="tia-link" type="button" data-ai-animate="${item.id}">Desenhar animação</button></p>`;
+  }
+  return '';
+}
+
+function renderItemList(items, canWrite, canLibrary = false, canAI = false) {
   if (!items.length) {
     return `<p class="muted" style="margin:0 0 1rem">Sem exercícios no plano.</p>`;
   }
@@ -450,6 +498,10 @@ function renderItemList(items, canWrite, canLibrary = false) {
               <strong>${esc(item.name)}</strong>${item.duration_min
                 ? ` <span class="muted">(${item.duration_min} min)</span>`
                 : ''}
+              ${item.intensity
+                ? ` <span class="badge badge--${INTENSITY_BADGE[item.intensity] || 'muted'} tia-int">${esc(INTENSITY_LABEL[item.intensity] || item.intensity)}</span>`
+                : ''}
+              ${item.material ? `<p class="tp-item__meta">Material: ${esc(item.material)}</p>` : ''}
               ${meta
                 ? `<p class="tp-item__meta">${meta}</p>`
                 : ''}
@@ -457,12 +509,17 @@ function renderItemList(items, canWrite, canLibrary = false) {
                 ? `<p class="muted tp-item__desc">${esc(item.description)}</p>`
                 : ''}
               ${linkChipHTML(item.link_url, 'Abrir')}
+              ${animationLine(item, canAI)}
             </div>
             ${canWrite ? `
               <div class="tp-item__actions">
                 ${canLibrary && !item.exercise_id
                   ? `<button class="btn btn--ghost btn--sm" data-save-item="${item.id}" type="button"
                              title="Guardar na biblioteca de exercícios">Guardar</button>`
+                  : ''}
+                ${canAI
+                  ? `<button class="btn btn--ghost btn--sm" data-ai-swap="${item.id}" type="button"
+                             title="Pedir ao Claude outro exercício para este lugar">Trocar</button>`
                   : ''}
                 <button class="btn btn--ghost btn--sm" data-edit-item="${item.id}" type="button" aria-label="Editar exercício">✏</button>
                 <button class="btn btn--ghost btn--sm" data-delete-item="${item.id}" type="button" aria-label="Remover exercício">✕</button>

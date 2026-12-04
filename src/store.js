@@ -1948,10 +1948,12 @@ export function blockToItem(block, planId, position) {
 // Troca os blocos do plano pelos do Claude. Os novos entram ANTES de os
 // antigos saírem (`planReplaceOps`): uma falha a meio deixa, no pior caso, os
 // dois — nunca o treinador sem treino.
-export async function replacePlanWithGenerated(eventId, { intensity, focus }, blocks) {
-  const plan = await upsertTrainingPlan(eventId, {
-    intensity, focus, ai_generated_at: new Date().toISOString(),
-  });
+export async function replacePlanWithGenerated(eventId, { intensity, focus, material }, blocks) {
+  const head = { intensity, focus, ai_generated_at: new Date().toISOString() };
+  // O material só se escreve quando o formulário o traz: um campo deixado em
+  // branco não apaga o que o treinador já tinha escrito no plano.
+  if (material?.trim()) head.material = material.trim();
+  const plan = await upsertTrainingPlan(eventId, head);
   const oldIds = state.trainingPlanItems.filter((i) => i.plan_id === plan.id).map((i) => i.id);
   const rows = blocks.map((b, idx) => blockToItem(b, plan.id, idx));
   let created = [];
