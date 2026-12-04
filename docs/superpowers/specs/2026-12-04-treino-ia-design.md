@@ -39,9 +39,10 @@ das que não estão a 100%, a fase da época e quando é o próximo jogo.
   aparece com `settings.sport === 'voleibol'`.
 - Conversa livre com o Claude sobre o treino.
 - Mostrar o treino ou as animações às atletas no portal.
-- Limites de uso, créditos ou faturação. Por agora só o clube do dono usa; fica
-  um **registo** de cada geração (ver Dados) em cima do qual os limites se
-  constroem depois.
+- Limites de uso, créditos ou faturação. Por agora só o clube do dono usa: o
+  acesso é um **interruptor por clube** que só o admin da plataforma liga (ver
+  Quem vê). Fica um **registo** de cada geração (ver Dados) em cima do qual os
+  limites se constroem depois.
 - Vídeo gerado.
 
 ## Anti-objetivos (falhou, mesmo que funcione)
@@ -198,9 +199,11 @@ Um endpoint, três ações:
 
 - **Quem pode**: a função lê o perfil de quem chama (com o JWT dele, para o
   RLS valer) e recusa se o papel não for `coordenador` ou `treinador` com o
-  treino numa das suas equipas, se o plano do clube não tiver o módulo `ia`
-  (mesma lógica de `PLAN_ALIASES` do `calendar-feed`), ou se o clube não
-  estiver ativo/trial válido.
+  treino numa das suas equipas, se o clube não tiver o **interruptor**
+  `organizations.ai_training_enabled` ligado, ou se o clube não estiver
+  ativo/trial válido. **Não** se usa o módulo `ia` do plano: os planos
+  `trial`/`pro`/vazio mapeiam para Clube+ (`PLAN_ALIASES`, fail-open), e isso
+  dava chamadas pagas sem limite a qualquer clube em demonstração.
 - **O contexto do clube lê-se NO SERVIDOR** (com o JWT do utilizador): escalão
   e género da equipa, fase, dias até ao jogo, contagem por posição das
   atletas que vêm, as limitações. O browser só manda o que o treinador
@@ -229,9 +232,14 @@ Um endpoint, três ações:
   animação, português europeu. Em cache (`cache_control`).
 - Respostas em streaming do lado da função (evita timeouts); o browser recebe
   a resposta final.
-- **Privacidade**: nenhum nome de atleta sai. Vai: escalão, género, número de
-  atletas por posição, e as limitações da disponibilidade **sem nome**
-  ("1 atleta: sem saltos").
+- **Privacidade**: nenhum texto escrito sobre uma atleta sai do clube. Vai:
+  escalão, género, número de atletas por posição, e a disponibilidade **só em
+  contagens pelo estado** (`athlete_availability.status`: "2 limitadas, 1 em
+  recuperação" — das que vêm ao treino). O campo `limitations` é texto livre
+  da fisio e pode ter nome ou diagnóstico: **nunca** se envia. O prompt pede
+  ao Claude que, havendo limitadas, inclua em cada bloco uma variante de
+  menor impacto (sem saltos / sem contacto), que o treinador aplica a quem
+  sabe que precisa.
 
 ### Campos de um bloco devolvidos pelo Claude
 
@@ -252,6 +260,12 @@ novas. A apresentação lê as secções pelos títulos.
   da biblioteca continuar direta).
 - `exercises`: `intensity text`, `animation jsonb` — "Guardar na biblioteca" e
   "Da biblioteca" copiam também a animação (a regra da cópia).
+- `organizations.ai_training_enabled boolean not null default false` — o
+  interruptor. Só se escreve pela RPC `admin_set_org_ai_training(p_org,
+  p_enabled)`, `security definer`, que recusa quem não for
+  `is_platform_admin()` (a lógica do `admin_set_org_status`).
+  `admin_list_orgs` passa a devolver a coluna, e a lista de clubes em
+  `admin.js` ganha o interruptor "Treino com o Claude".
 - `ai_generations`: `id`, `org_id` (default `current_org_id()`, FK em
   cascata, política RESTRICTIVE de isolamento), `user_id`, `event_id`,
   `action` (`plan|animate|swap`), `model`, `input_tokens`, `output_tokens`,
@@ -262,8 +276,10 @@ novas. A apresentação lê as secções pelos títulos.
 
 ## Quem vê
 
-- Coordenador e treinador (nas suas equipas), com o módulo `ia` no plano e
-  modalidade voleibol. Não é uma secção configurável: é a ferramenta do
+- Coordenador e treinador (nas suas equipas), num clube com o interruptor
+  ligado e modalidade voleibol. A app lê o interruptor da organização já
+  carregada (`state.org`/equivalente) para decidir se desenha o botão; a
+  Edge Function volta a verificar. Não é uma secção configurável: é a ferramenta do
   próprio treinador, como os Pedidos e o Scout.
 - O botão "Criar com o Claude" só aparece a quem pode escrever no plano
   (`canEdit` + RLS).
