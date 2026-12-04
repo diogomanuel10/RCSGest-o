@@ -450,6 +450,17 @@ export async function adminSetOrgStatus(orgId, { status, plan, trialEndsAt } = {
   return data;
 }
 
+// Liga/desliga o treino criado pelo Claude num clube (ver supabase/treino-ia.sql).
+// É um interruptor e não o plano: os clubes em demonstração mapeiam para Clube+
+// e ficavam com chamadas pagas sem limite.
+export async function adminSetOrgAiTraining(orgId, enabled) {
+  const { error } = await supabase.rpc('admin_set_org_ai_training', {
+    p_org: orgId,
+    p_enabled: Boolean(enabled),
+  });
+  if (error) throw error;
+}
+
 // Elimina um clube e tudo o que é dele (irreversível — ver
 // supabase/eliminar-clubes.sql). `deleteUsers` decide se as contas dos membros
 // vão atrás ou se ficam livres para criar/entrar noutro clube.

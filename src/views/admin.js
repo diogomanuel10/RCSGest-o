@@ -14,7 +14,7 @@
 // lado, com nomes parecidos.
 
 import {
-  state, adminListOrgs, adminSetOrgStatus, adminDeleteOrg,
+  state, adminListOrgs, adminSetOrgStatus, adminSetOrgAiTraining, adminDeleteOrg,
   adminListAccounts, adminDeleteUser, savePlan, dbErrorMessage,
 } from '../store.js';
 import { esc, emptyHTML, loadingHTML, errorHTML } from '../ui.js';
@@ -119,7 +119,7 @@ function renderClubs(body, orgs) {
       <thead><tr>
         <th>Clube</th><th>Dono</th><th>Plano</th><th>Atletas</th><th>Equipas</th>
         <th>Utilizadores</th><th>Estado</th><th>Demonstração até</th>
-        <th>Última atividade</th><th>Ações</th>
+        <th>Última atividade</th><th>Treino com o Claude</th><th>Ações</th>
       </tr></thead>
       <tbody>${orgs.map(clubRow).join('')}</tbody>
     </table></div>
@@ -154,6 +154,13 @@ function clubRow(o) {
       </td>
       <td style="font-size:0.85rem">${fmtDate(o.trial_ends_at)} ${trialInfo}</td>
       <td style="font-size:0.85rem">${sinceLabel(o.last_activity)}</td>
+      <td>${'ai_training_enabled' in o
+        ? `<label class="check-item">
+             <input type="checkbox" data-ai-training="${o.id}" ${o.ai_training_enabled ? 'checked' : ''}
+                    aria-label="Treino com o Claude em ${esc(o.name)}" />
+             <span>${o.ai_training_enabled ? 'Ligado' : 'Desligado'}</span>
+           </label>`
+        : '<span class="muted" title="Falta correr supabase/treino-ia.sql">—</span>'}</td>
       <td style="white-space:nowrap">
         <button class="btn btn--ghost btn--sm" data-extend="${o.id}" type="button">+14 dias</button>
         <button class="btn btn--danger btn--sm" data-del-org="${o.id}" type="button">Eliminar</button>
@@ -191,6 +198,16 @@ function wireClubs(body, orgs) {
     sel.addEventListener('change', (e) =>
       act(() => adminSetOrgStatus(e.target.dataset.plan, { plan: e.target.value }),
           `Plano atualizado para "${planLabel(e.target.value)}".`));
+  });
+
+  // Treino criado pelo Claude: cada geração é uma chamada paga pela Rumia, por
+  // isso é um interruptor por clube que só o admin da plataforma liga.
+  body.querySelectorAll('[data-ai-training]').forEach((box) => {
+    box.addEventListener('change', (e) => {
+      const on = e.target.checked;
+      act(() => adminSetOrgAiTraining(e.target.dataset.aiTraining, on),
+          on ? 'Treino com o Claude ligado.' : 'Treino com o Claude desligado.');
+    });
   });
 
   body.querySelectorAll('[data-extend]').forEach((btn) => {
