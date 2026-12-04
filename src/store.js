@@ -10,6 +10,7 @@ import { supabase, supabaseUrl } from './supabase.js';
 import { applyBranding } from './branding.js';
 import { toastOk } from './toast.js';
 import { DEFAULT_EQUIPMENT_ARTICLES } from './constants.js';
+import { composeDescription, planReplaceOps } from './training-ai-core.js';
 
 // Nome legível de cada tabela, para as mensagens de confirmação das operações
 // genéricas (createRow/updateRow/…). Uma tabela sem entrada aqui grava na
@@ -132,6 +133,9 @@ export const state = {
   // como pago dava erro de coluna inexistente — a app oferece antes o que o
   // servidor aceita, que é a mesma linha do `birthDateReady()`.
   requestFlowReady: true,
+  // E a `treino-ia.sql`? Dá as colunas do treino criado pelo Claude
+  // (intensidade, animação, material). Sem ela, o botão não aparece.
+  aiTrainingReady: true,
   // E a `confirmacao-tamanhos.sql`? Dá a marca de "a família confirmou" na
   // linha da encomenda. Sem ela, carimbar dava erro de coluna inexistente —
   // a app oferece antes o que o servidor aceita.
@@ -240,6 +244,7 @@ export function resetState() {
   state.equipmentRequests = [];
   state.equipmentRequestsReady = true;
   state.requestFlowReady = true;
+  state.aiTrainingReady = true;
   state.sizesConfirmReady = true;
   state.sizesPaidReady = true;
   state.playerDocuments = [];
@@ -514,7 +519,7 @@ export async function loadAll() {
          playerDocuments, playerSizes, squads, squadPlayers, financialEntries, gamePlans, objectives,
          eventResponses, gameResults, gameSets, tacticalScenarios, tacticalAnswers, exercises,
          equipmentRequests, requestFlowProbe, sizesConfirmProbe, sizesPaidProbe, eventPlayers, testReferences,
-         physioRequests, rehabExercises, apptResponseProbe, calendarFeedProbe, marketingItems] =
+         physioRequests, rehabExercises, apptResponseProbe, calendarFeedProbe, marketingItems, aiTrainingProbe] =
     await Promise.all([
       // Multi-tenant: o RLS limita as definições ao clube do utilizador, por
       // isso não filtramos por id — devolve a (única) linha do clube atual.
@@ -612,6 +617,9 @@ export async function loadAll() {
       // Datas & iniciativas. Só o coordenador lê (RLS): aos outros papéis
       // vem vazio, sem erro. Tolerante à migração `marketing.sql` em falta.
       supabase.from('marketing_items').select('*').order('date'),
+      // Sonda de `treino-ia.sql` (treino criado pelo Claude): pergunta-se pela
+      // COLUNA, que é o que a gravação do treino precisa.
+      supabase.from('training_plans').select('id,ai_generated_at').limit(1),
     ]);
 
   for (const res of [settings, coaches, teams, players, sponsors, events, attendances, quotas, equipment, teamCoaches, prospects, episodes, sessions, appointments,
@@ -698,6 +706,7 @@ export async function loadAll() {
   state.calendarFeedReady = !calendarFeedProbe.error;
   state.marketingItems = marketingItems.error ? [] : (marketingItems.data || []);
   state.marketingReady = !marketingItems.error;
+  state.aiTrainingReady = !aiTrainingProbe.error;
 
   // Coerência da cache: com pais arquivados (ex.: uma equipa), os filhos que os
   // referenciam não devem aparecer nos ecrãs ativos.
@@ -1878,6 +1887,117 @@ export async function upsertTrainingPlan(eventId, values) {
   else state.trainingPlans.push(data);
   notify();
   return data;
+}
+
+// --- Treino criado pelo Claude ---------------------------------------------
+//
+// A Edge Function `generate-training` só PROPÕE (devolve JSON); gravar é daqui,
+// pelos caminhos de sempre, e é o RLS do plano que decide. Ver
+// docs/superpowers/specs/2026-12-04-treino-ia-design.md.
+
+// O botão só existe onde vai funcionar: migração corrida, clube com o
+// interruptor ligado (só o admin da plataforma o liga), voleibol, e quem
+// escreve planos. O `canEdit` fica na vista (importá-lo aqui fechava um ciclo
+// entre `permissions.js` e o store).
+export function aiTrainingAvailable(event) {
+  return !!(state.aiTrainingReady
+    && state.org?.ai_training_enabled
+    && (state.settings?.sport || 'voleibol') === 'voleibol'
+    && ['coordenador', 'treinador'].includes(state.profile?.role)
+    && event?.team_id);
+}
+
+export async function callTrainingAI(action, payload) {
+  let res;
+  try {
+    res = await supabase.functions.invoke('generate-training', { body: { action, ...payload } });
+  } catch (_) {
+    throw new Error('Sem ligação ao servidor. Tenta de novo.');
+  }
+  if (res.error) {
+    // Um 4xx/5xx da função traz `{ error }` no corpo, já em português.
+    let message = null;
+    try {
+      const body = await res.error.context?.json?.();
+      message = body?.error || null;
+    } catch (_) { /* corpo ilegível */ }
+    throw new Error(message || 'Sem ligação ao servidor. Tenta de novo.');
+  }
+  return res.data;
+}
+
+// Um bloco do Claude -> uma linha de `training_plan_items`. O texto longo vai
+// todo para `description`, com títulos (ver `composeDescription`).
+export function blockToItem(block, planId, position) {
+  return {
+    plan_id: planId,
+    position,
+    name: block.name,
+    category: block.category,
+    duration_min: block.duration_min,
+    intensity: block.intensity,
+    objective: block.objective || null,
+    organization: block.organization || null,
+    reps: block.reps || null,
+    material: block.material || null,
+    description: composeDescription(block) || null,
+    animation: null,
+  };
+}
+
+// Troca os blocos do plano pelos do Claude. Os novos entram ANTES de os
+// antigos saírem (`planReplaceOps`): uma falha a meio deixa, no pior caso, os
+// dois — nunca o treinador sem treino.
+export async function replacePlanWithGenerated(eventId, { intensity, focus }, blocks) {
+  const plan = await upsertTrainingPlan(eventId, {
+    intensity, focus, ai_generated_at: new Date().toISOString(),
+  });
+  const oldIds = state.trainingPlanItems.filter((i) => i.plan_id === plan.id).map((i) => i.id);
+  const rows = blocks.map((b, idx) => blockToItem(b, plan.id, idx));
+  let created = [];
+  for (const op of planReplaceOps(oldIds, rows)) {
+    if (op.op === 'insert') {
+      const { data, error } = await supabase.from('training_plan_items').insert(op.rows).select();
+      if (error) throw error;
+      created = data || [];
+      state.trainingPlanItems.push(...created);
+    } else {
+      const { error } = await supabase.from('training_plan_items').delete().in('id', op.ids);
+      if (error) throw error;
+      const gone = new Set(op.ids);
+      state.trainingPlanItems = state.trainingPlanItems.filter((i) => !gone.has(i.id));
+    }
+  }
+  notify();
+  toastOk('Treino criado.');
+  return created;
+}
+
+// Troca UM bloco no mesmo lugar (mesmo id e posição). Silencioso: quem dá o
+// aviso é o diálogo da troca.
+export async function replaceItemWithBlock(item, block) {
+  const { plan_id: _p, position: _pos, ...fields } = blockToItem(block, item.plan_id, item.position);
+  const { data, error } = await supabase
+    .from('training_plan_items')
+    .update({ ...fields, animation: null, exercise_id: null })
+    .eq('id', item.id)
+    .select()
+    .single();
+  if (error) throw error;
+  const i = state.trainingPlanItems.findIndex((x) => x.id === item.id);
+  if (i !== -1) state.trainingPlanItems[i] = data;
+  notify();
+  return data;
+}
+
+// A animação chega depois do treino, bloco a bloco: gravação silenciosa (um
+// aviso por bloco seria ruído — a vista mostra o estado de cada um).
+export async function saveItemAnimation(itemId, animation) {
+  const { error } = await supabase.from('training_plan_items').update({ animation }).eq('id', itemId);
+  if (error) throw error;
+  const item = state.trainingPlanItems.find((x) => x.id === itemId);
+  if (item) item.animation = animation;
+  notify();
 }
 
 // Cria ou atualiza a avaliação pós treino de um evento (chave única event_id).

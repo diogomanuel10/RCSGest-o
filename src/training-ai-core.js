@@ -152,3 +152,14 @@ export function animationViewBox(animation) {
   const r = (n) => Math.round(n * 100) / 100;
   return `${r(x0)} ${r(y0)} ${r(x1 - x0)} ${r(y1 - y0)}`;
 }
+
+// --- Gravação ----------------------------------------------------------------
+
+// A ORDEM de substituir os blocos de um plano: os novos entram primeiro e só
+// depois saem os antigos. Ao contrário, uma falha a meio deixava o treinador
+// sem treino nenhum — assim, no pior caso, fica com os dois.
+export function planReplaceOps(oldIds, newRows) {
+  const ops = [{ op: 'insert', rows: newRows }];
+  if (oldIds?.length) ops.push({ op: 'delete', ids: oldIds });
+  return ops;
+}
