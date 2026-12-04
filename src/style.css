@@ -8315,6 +8315,190 @@ details[open] .plan-section__title::before { transform: rotate(90deg); }
   .drill__btn { min-width: 44px; min-height: 44px; }
 }
 
+/* Apresentação do treino (src/views/treino-apresentacao.js) */
+.tpres-overlay {
+  padding: 0;
+}
+.tpres {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  padding: calc(0.5rem + var(--safe-top, 0px)) calc(0.75rem + var(--safe-right, 0px))
+           calc(0.5rem + var(--safe-bottom, 0px)) calc(0.75rem + var(--safe-left, 0px));
+  background: var(--surface);
+  color: var(--text);
+}
+.tpres__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tpres__count {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.tpres__stage {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+.tpres__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.4rem;
+}
+.tpres__arrow {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1.6rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.tpres__arrow:disabled { opacity: 0.35; cursor: default; }
+.tpres__arrow:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.tpres__dots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.tpres__dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--gray-400);
+}
+.tpres__dot--on { background: var(--navy); }
+.tpres-kicker {
+  margin: 0 0 0.2rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+.tpres-kicker::first-letter { text-transform: uppercase; }
+.tpres-cover {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 1rem 0;
+}
+.tpres-cover__title,
+.tpres-item__title {
+  margin: 0 0 0.6rem;
+  font-size: 1.6rem;
+  line-height: 1.2;
+}
+.tpres-cover__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.8rem;
+}
+.tpres-cover__focus { margin: 0 0 0.5rem; }
+.tpres-hint { margin-top: 1rem; }
+.tpres-curve {
+  margin: 1.2rem 0 0;
+}
+.tpres-curve__bars,
+.tpres-curve__labels {
+  display: flex;
+  gap: 3px;
+}
+.tpres-curve__bars {
+  align-items: flex-end;
+  height: 140px;
+  border-bottom: 1px solid var(--border);
+}
+.tpres-curve__col {
+  flex-basis: 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.tpres-curve__bar {
+  width: 100%;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: var(--gray-400);
+}
+.tpres-curve__bar--danger { background: var(--danger); }
+.tpres-curve__bar--warn   { background: var(--warn); }
+.tpres-curve__bar--info   { background: var(--info); }
+.tpres-curve__bar--ok     { background: var(--ok); }
+.tpres-curve__label {
+  flex-basis: 0;
+  min-width: 0;
+  display: grid;
+  padding-top: 0.25rem;
+  font-size: 0.72rem;
+  line-height: 1.25;
+}
+.tpres-curve__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tpres-curve__caption { margin-top: 0.4rem; font-size: 0.8rem; }
+.tpres-item {
+  display: grid;
+  gap: 1rem;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0.5rem 0 1rem;
+}
+.tpres-field {
+  min-width: 0;
+}
+.tpres-field--empty {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  border: 1px dashed var(--border);
+  border-radius: 0.5rem;
+}
+.tpres-text { min-width: 0; }
+.tpres-objective { margin: 0 0 0.75rem; font-weight: 500; }
+.tpres-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.2rem 0.75rem;
+  margin: 0 0 0.9rem;
+  font-size: 0.92rem;
+}
+.tpres-facts dt { color: var(--text-muted); }
+.tpres-facts dd { margin: 0; }
+.tpres-section { margin-bottom: 0.9rem; }
+.tpres-section h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.95rem;
+}
+.tpres-section p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+@media (orientation: landscape) and (min-width: 768px) {
+  .tpres-item {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .tpres-item--text { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
+  .tpres-item .tpres-field {
+    position: sticky;
+    top: 0;
+  }
+  .tpres-item .drill-court { max-height: 70vh; max-height: 70dvh; }
+}
+
 /* Treino criado pelo Claude (src/views/treino-ia.js) */
 .tia-cta {
   display: flex;

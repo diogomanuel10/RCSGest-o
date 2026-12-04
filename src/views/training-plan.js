@@ -18,6 +18,7 @@ import {
 } from '../store.js';
 import { openAiTrainingForm, openSwapDialog, animateMissing, animationStatus, subscribeAnimations } from './treino-ia.js';
 import { INTENSITY_LABEL } from '../training-ai-core.js';
+import { openTrainingPresentation } from './treino-apresentacao.js';
 import { esc, safeUrl, linkHost } from '../ui.js';
 import { openModal, confirmDialog, wireDialog } from '../modal.js';
 import { canEdit } from '../permissions.js';
@@ -138,9 +139,10 @@ function paintPlanTab(body, eventId) {
   const canAI = canWrite && aiTrainingAvailable(event);
   body.innerHTML = `
     <div class="tp-pane">
-      ${canAI
+      ${canAI || items.length
         ? `<div class="tia-cta">
-             <button class="btn btn--primary btn--sm" data-ai-create type="button">✨ Criar com o Claude</button>
+             ${canAI ? '<button class="btn btn--primary btn--sm" data-ai-create type="button">✨ Criar com o Claude</button>' : ''}
+             ${items.length ? '<button class="btn btn--ghost btn--sm" data-presentation type="button">▶ Apresentação</button>' : ''}
              ${plan?.intensity ? `<span class="badge badge--${INTENSITY_BADGE[plan.intensity] || 'muted'}">Intensidade ${esc((INTENSITY_LABEL[plan.intensity] || '').toLowerCase())}</span>` : ''}
            </div>`
         : ''}
@@ -158,6 +160,9 @@ function paintPlanTab(body, eventId) {
         : ''}
     </div>
   `;
+
+  // A apresentação é de quem LÊ o plano, não só de quem o escreve.
+  body.querySelector('[data-presentation]')?.addEventListener('click', () => openTrainingPresentation(eventId));
 
   if (!canWrite) return;
 
