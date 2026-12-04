@@ -8233,6 +8233,88 @@ details[open] .plan-section__title::before { transform: rotate(90deg); }
   flex-wrap: wrap;
 }
 
+/* Campo animado dos exercícios (src/drill-anim.js) */
+.drill {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.drill__stage {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+.drill-court {
+  touch-action: pan-y;
+  width: 100%;
+  max-width: 520px;
+  max-height: 62vh;
+  max-height: 62dvh;
+  height: auto;
+}
+.drill-piece {
+  transition: transform 1.2s ease-in-out;
+}
+.drill--snap .drill-piece,
+.drill--still .drill-piece {
+  transition: none;
+}
+.drill-cone  { fill: #f97316; stroke: var(--surface); stroke-width: 0.05; }
+.drill-coach { fill: var(--gray-700); stroke: var(--surface); stroke-width: 0.05; }
+.drill-piece--treinador .tb-piece-label { fill: #fff; }
+.drill-arrow {
+  fill: none;
+  stroke-width: 0.09;
+  stroke-linecap: round;
+  animation: drill-fade 0.45s ease-out both;
+}
+.drill-arrow--bola    { stroke: var(--text); stroke-dasharray: 0.3 0.18; }
+.drill-arrow--corrida { stroke: var(--navy-500); }
+.drill-arrow--passe   { stroke: var(--gold-ink, #8a6d00); stroke-dasharray: 0.05 0.16; }
+.drill-head--bola    { fill: var(--text); }
+.drill-head--corrida { fill: var(--navy-500); }
+.drill-head--passe   { fill: var(--gold-ink, #8a6d00); }
+.drill__caption {
+  margin: 0;
+  min-height: 2.6em;
+  text-align: center;
+  font-size: 0.95rem;
+}
+.drill__controls {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.4rem;
+}
+.drill__btn {
+  min-width: 40px;
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.drill__btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.drill__count {
+  min-width: 3ch;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+@keyframes drill-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drill-piece { transition: none; }
+  .drill-arrow { animation: none; }
+}
+@media (hover: none) {
+  .drill__btn { min-width: 44px; min-height: 44px; }
+}
+
 /* Treino criado pelo Claude (src/views/treino-ia.js) */
 .tia-cta {
   display: flex;
