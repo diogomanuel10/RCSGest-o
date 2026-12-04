@@ -273,6 +273,12 @@ export function exercisePayload(vals) {
     material:     vals.material?.trim()     || null,
     description:  vals.description?.trim()  || null,
     link_url:     safeUrl(vals.link_url),
+    // A intensidade e a animação (treino criado pelo Claude) só vêm de um
+    // bloco do plano — o formulário da biblioteca não as tem, e gravar `null`
+    // ao editar o exercício apagava a animação que lá estava. Só depois da
+    // migração, que é quando as colunas existem.
+    ...(state.aiTrainingReady && 'intensity' in vals ? { intensity: vals.intensity || null } : {}),
+    ...(state.aiTrainingReady && 'animation' in vals ? { animation: vals.animation || null } : {}),
   };
 }
 
