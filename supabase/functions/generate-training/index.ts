@@ -34,6 +34,11 @@ import {
   normalizeAnimation,
   validateAnimation,
   scaleRoster,
+  validateSwap,
+  finalText,
+  retryContent,
+  usageOf,
+  canRetry,
 } from '../_shared/training-ai.js';
 
 const MODEL = 'claude-opus-5-5';
@@ -152,6 +157,7 @@ interface Usage { input: number; output: number }
 async function askClaude(content: string, schema: object, effort: 'low' | 'medium', usage: Usage,
                          validate: (out: any) => string[]) {
   const messages: any[] = [{ role: 'user', content }];
+  const startedAt = Date.now();
   for (let attempt = 0; attempt < 2; attempt++) {
     const params: any = {
       model: MODEL,
@@ -164,27 +170,26 @@ async function askClaude(content: string, schema: object, effort: 'low' | 'mediu
       messages,
     };
     const msg: any = await anthropic.beta.messages.stream(params).finalMessage();
-    usage.input += (msg.usage?.input_tokens || 0) + (msg.usage?.cache_read_input_tokens || 0)
-      + (msg.usage?.cache_creation_input_tokens || 0);
-    usage.output += msg.usage?.output_tokens || 0;
+    const spent = usageOf(msg.usage);
+    usage.input += spent.input;
+    usage.output += spent.output;
 
     if (msg.stop_reason === 'refusal') {
       throw new HttpError(422, 'O Claude recusou este pedido. Muda os aspetos a treinar e tenta de novo.');
     }
-    const block = (msg.content || []).find((b: any) => b.type === 'text');
     let out: any = null;
     let errs: string[];
     try {
-      out = JSON.parse(block?.text || '');
+      out = JSON.parse(finalText(msg.content));
       errs = validate(out);
     } catch {
       errs = ['a resposta não era JSON válido'];
     }
     if (!errs.length) return out;
-    if (attempt === 0) {
-      messages.push({ role: 'assistant', content: msg.content });
-      messages.push({ role: 'user', content: `A resposta tinha estes problemas: ${errs.join('; ')}. Devolve-a corrigida.` });
-    }
+    // A segunda tentativa só se ainda couber no tempo do pedido.
+    if (attempt > 0 || !canRetry(startedAt, Date.now())) break;
+    messages.push({ role: 'assistant', content: retryContent(msg.content) });
+    messages.push({ role: 'user', content: `A resposta tinha estes problemas: ${errs.join('; ')}. Devolve-a corrigida.` });
   }
   throw new HttpError(502, 'O Claude não conseguiu preparar o treino. Tenta de novo.');
 }
@@ -256,7 +261,7 @@ Deno.serve(async (req) => {
       if (!reason) throw new HttpError(400, 'Diz porque queres trocar.');
       const ctx = await buildContext(db, access, null);
       result = await askClaude(buildSwapMessage(ctx, blocks, index, reason), SWAP_SCHEMA, 'medium', usage,
-        (out) => validateBlock(out?.block));
+        (out) => validateSwap(out?.block, blocks[index].duration_min));
     }
 
     await logGeneration({

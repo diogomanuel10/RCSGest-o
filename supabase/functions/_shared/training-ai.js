@@ -317,3 +317,61 @@ export function scaleRoster(positions, total) {
     });
   return Object.fromEntries(Object.entries(out).filter(([, n]) => n > 0));
 }
+
+// --- Troca -------------------------------------------------------------------
+
+// O exercício novo ocupa o lugar do antigo: a duração tem de ficar perto, senão
+// o treino deixa de somar o tempo que tem sem ninguém dar por isso.
+export function validateSwap(block, oldDuration) {
+  const errs = validateBlock(block);
+  if (errs.length) return errs;
+  const tolerance = Math.max(3, Math.round(oldDuration * 0.3));
+  if (Number.isInteger(oldDuration) && Math.abs(block.duration_min - oldDuration) > tolerance) {
+    errs.push(`o exercício novo tem ${block.duration_min} minutos e o lugar tem ${oldDuration}`);
+  }
+  return errs;
+}
+
+// --- Resposta do Claude --------------------------------------------------------
+//
+// Com os fallbacks do servidor, uma recusa a MEIO da resposta deixa o texto
+// parcial do primeiro modelo, um bloco `fallback` e a seguir a resposta inteira
+// do segundo. O que conta é o que vem depois do último `fallback`.
+
+const lastFallback = (content) => {
+  let at = -1;
+  (content || []).forEach((b, i) => { if (b?.type === 'fallback') at = i; });
+  return at;
+};
+
+export function finalText(content) {
+  const blocks = (content || []).slice(lastFallback(content) + 1).filter((b) => b?.type === 'text');
+  return blocks.length ? blocks[blocks.length - 1].text || '' : '';
+}
+
+// Para devolver a resposta ao Claude numa nova tentativa: o raciocínio de antes
+// do último `fallback` é de outro modelo e não pode voltar.
+export function retryContent(content) {
+  const cut = lastFallback(content);
+  return (content || []).filter((b, i) =>
+    i > cut || (b?.type !== 'thinking' && b?.type !== 'redacted_thinking'));
+}
+
+const inputOf = (u) => (u?.input_tokens || 0) + (u?.cache_read_input_tokens || 0) + (u?.cache_creation_input_tokens || 0);
+
+// Tokens de uma resposta. Com fallback, `iterations` traz cada tentativa — o
+// topo só conta a última.
+export function usageOf(usage) {
+  const parts = Array.isArray(usage?.iterations) && usage.iterations.length ? usage.iterations : [usage];
+  return {
+    input: parts.reduce((s, u) => s + inputOf(u), 0),
+    output: parts.reduce((s, u) => s + (u?.output_tokens || 0), 0),
+  };
+}
+
+// Uma segunda chamada só se ainda couber no tempo do pedido: a Edge Function
+// tem um limite, e uma tentativa cortada a meio é paga e não chega a ninguém.
+export const RETRY_DEADLINE_MS = 70_000;
+export function canRetry(startedAt, now) {
+  return now - startedAt < RETRY_DEADLINE_MS;
+}

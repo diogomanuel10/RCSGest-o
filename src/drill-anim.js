@@ -10,7 +10,7 @@
 // que é a razão de isto ser uma animação e não uma sequência de imagens.
 
 import { COURT, PLAYER_R, BALL_R } from './tactical-court.js';
-import { positionsAt, animationViewBox } from './training-ai-core.js';
+import { positionsAt, animationViewBox, cleanAnimation } from './training-ai-core.js';
 import { esc } from './ui.js';
 
 const STEP_MS = 1200;      // duração do movimento entre passos
@@ -44,7 +44,8 @@ function arrowsSVG(arrows, id) {
 
 // O SVG do passo `stepIndex`, com as peças já no sítio. É o que a apresentação
 // usa como imagem parada e o que `mountDrill` anima a seguir.
-export function drillSVG(animation, stepIndex = 0, { id = ++uid } = {}) {
+export function drillSVG(raw, stepIndex = 0, { id = ++uid } = {}) {
+  const animation = cleanAnimation(raw);
   const { width, netY, ourBackY, oppBackY, ourAttackY, oppAttackY } = COURT;
   const pos = positionsAt(animation, stepIndex);
   const step = animation?.steps?.[stepIndex] || {};
@@ -84,7 +85,8 @@ const reducedMotion = () =>
 // Monta o campo animado em `host`. Devolve `{ destroy }`, que tem de ser
 // chamado quando o campo sai do ecrã (mudar de diapositivo, fechar): é ele que
 // pára os temporizadores.
-export function mountDrill(host, animation, { autoplay = true } = {}) {
+export function mountDrill(host, raw, { autoplay = true } = {}) {
+  const animation = cleanAnimation(raw);
   const steps = animation?.steps || [];
   const id = ++uid;
   const still = reducedMotion();

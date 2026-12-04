@@ -209,3 +209,39 @@ export function itemToBlock(item) {
     limitadas: d['Se houver limitadas'] || '',
   };
 }
+
+// O que a animação de um bloco desenha. Se mudar entre o pedido e a resposta
+// (o bloco foi trocado ou editado), a animação que chega é do exercício antigo
+// e não se grava.
+export function animationKey(item) {
+  return JSON.stringify([item?.name || '', item?.organization || '', item?.description || '']);
+}
+
+// A animação vem da base de dados, onde qualquer treinador a pode escrever à
+// mão: antes de ir para o SVG, os números passam a números e os tipos aos que
+// existem. Um texto num sítio de coordenada era HTML dentro do campo.
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const pt = (p) => [num(Array.isArray(p) ? p[0] : 0), num(Array.isArray(p) ? p[1] : 0)];
+const ARROWS = ['bola', 'corrida', 'passe'];
+const KINDS = ['atleta', 'bola', 'cone', 'treinador'];
+
+export function cleanAnimation(anim) {
+  const pieces = Array.isArray(anim?.pieces) ? anim.pieces : [];
+  const steps = Array.isArray(anim?.steps) ? anim.steps : [];
+  return {
+    view: anim?.view === 'inteiro' ? 'inteiro' : 'meio',
+    pieces: pieces.filter((p) => p && typeof p === 'object').map((p) => ({
+      id: String(p.id ?? ''),
+      kind: KINDS.find((k) => String(p.kind || '').startsWith(k)) || 'atleta',
+      side: p.side === 'adv' ? 'adv' : 'nos',
+      label: String(p.label ?? ''),
+    })),
+    steps: steps.filter((s) => s && typeof s === 'object').map((s) => ({
+      caption: String(s.caption ?? ''),
+      at: Object.fromEntries(Object.entries(s.at && typeof s.at === 'object' ? s.at : {}).map(([id, p]) => [id, pt(p)])),
+      arrows: (Array.isArray(s.arrows) ? s.arrows : []).map((a) => ({
+        from: pt(a?.from), to: pt(a?.to), kind: ARROWS.includes(a?.kind) ? a.kind : 'corrida',
+      })),
+    })),
+  };
+}

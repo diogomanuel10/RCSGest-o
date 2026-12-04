@@ -15,7 +15,7 @@ import {
 } from '../store.js';
 import { esc } from '../ui.js';
 import { confirmDialog, wireDialog } from '../modal.js';
-import { toastOk } from '../toast.js';
+import { toastOk, toastError } from '../toast.js';
 import {
   INTENSITIES,
   FOCUS_OPTIONS,
@@ -23,6 +23,7 @@ import {
   intensityAdvice,
   defaultFormValues,
   itemToBlock,
+  animationKey,
 } from '../training-ai-core.js';
 
 // --- Estado das animações ----------------------------------------------------
@@ -65,9 +66,16 @@ export async function animateMissing(eventId, onlyIds = null) {
   if (!todo.length) return;
   todo.forEach((i) => { pendingAnimations.add(i.id); failedAnimations.delete(i.id); });
   emit();
+  const stale = [];
   await Promise.allSettled(todo.map(async (item) => {
+    const key = animationKey(item);
     try {
       const { animation } = await callTrainingAI('animate', { event_id: eventId, block: itemToBlock(item) });
+      // O bloco foi trocado (ou editado) enquanto se desenhava: esta animação
+      // é do exercício antigo. Não se grava — pede-se a do novo a seguir.
+      const now = state.trainingPlanItems.find((i) => i.id === item.id);
+      if (!now) return;
+      if (animationKey(now) !== key) { stale.push(item.id); return; }
       await saveItemAnimation(item.id, animation);
     } catch (_) {
       // Uma animação que falha não estraga o treino: o bloco fica com o texto
@@ -78,6 +86,7 @@ export async function animateMissing(eventId, onlyIds = null) {
       emit();
     }
   }));
+  if (stale.length) await animateMissing(eventId, stale);
 }
 
 // --- Contexto do formulário (lido de `state`) --------------------------------
@@ -244,12 +253,14 @@ export function openAiTrainingForm(eventId, { onDone } = {}) {
       onDone?.();
       animateMissing(eventId);
     } catch (err) {
-      if (closed) return;
+      const message = err?.message && !err.code ? err.message : dbErrorMessage(err);
+      // Fechado a meio da gravação: o erro não pode desaparecer com o diálogo.
+      if (closed) { toastError(message); return; }
       busy = false;
       overlay.querySelectorAll('button, input').forEach((el) => { el.disabled = false; });
       submit.textContent = 'Criar treino';
       refresh();
-      showError(err?.message && !err.code ? err.message : dbErrorMessage(err));
+      showError(message);
     }
   });
 }
@@ -323,12 +334,13 @@ export function openSwapDialog(eventId, item, { onDone } = {}) {
       onDone?.();
       animateMissing(eventId, [item.id]);
     } catch (err) {
-      if (closed) return;
+      const message = err?.message && !err.code ? err.message : dbErrorMessage(err);
+      if (closed) { toastError(message); return; }
       busy = false;
       overlay.querySelectorAll('button, input').forEach((el) => { el.disabled = false; });
       submit.textContent = 'Trocar';
       refresh();
-      errorEl.textContent = err?.message && !err.code ? err.message : dbErrorMessage(err);
+      errorEl.textContent = message;
       errorEl.hidden = false;
     }
   });
