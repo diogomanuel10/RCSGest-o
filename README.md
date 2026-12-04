@@ -71,8 +71,10 @@ As permissões são impostas pela base de dados (RLS), não só pela interface.
    e `painel-avisos.sql` (limiares do clube + avisos por utilizador),
    `dados-exemplo.sql` (clube de demonstração para quem se regista),
    `web-push.sql` (notificações no telemóvel — ver secção 5),
-   `marketing.sql` (datas e iniciativas para as redes sociais) e
-   `eliminar-clubes.sql` (eliminar clubes e contas no painel da plataforma).
+   `marketing.sql` (datas e iniciativas para as redes sociais),
+   `eliminar-clubes.sql` (eliminar clubes e contas no painel da plataforma) e
+   `treino-ia.sql` (treino criado pelo Claude — ver secção 4; depois de
+   `exercicios.sql`, `plano-links.sql` e `eliminar-clubes.sql`).
    Todos são seguros de re-executar.
 4. Em **Authentication → Sign In / Providers**, garante que
    **"Allow new users to sign up"** está **ativo** — a app permite criar conta
@@ -173,6 +175,31 @@ Google Calendar ou no calendário do iPhone, sempre atualizados.
    ```
 
 3. Na app: Saúde → Fisioterapia → Agenda (ou Calendário) → **📆 Google Calendar**.
+
+### Treino criado pelo Claude
+
+Opcional e pago por uso (≈ 0,20–0,30 € por treino, na conta Anthropic de
+quem gere a plataforma). O treinador escolhe a intensidade e os aspetos a
+treinar, e o Claude devolve o treino em blocos, com uma animação por
+exercício e uma apresentação em diapositivos.
+
+1. Corre `supabase/treino-ia.sql` no SQL Editor.
+2. Publica a função e guarda a chave da API da Anthropic como **segredo da
+   função** (nunca numa variável `VITE_*`: essas vão para o browser):
+
+   ```bash
+   supabase functions deploy generate-training
+   supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
+   ```
+
+3. Liga o interruptor no clube: rodapé → **Plataforma** → coluna **Treino
+   com o Claude** (só o admin da plataforma o vê). Nasce desligado em todos os
+   clubes.
+4. Na app: abre o plano de um treino (Calendário ou Painel) →
+   **✨ Criar com o Claude**.
+
+Cada chamada fica registada em `ai_generations` (clube, quem, ação, tokens),
+que o coordenador do clube e o admin da plataforma podem ler.
 
 ### Site público do clube (`<clube>.rumia.pt`)
 

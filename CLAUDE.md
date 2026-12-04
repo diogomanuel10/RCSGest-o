@@ -399,6 +399,8 @@ src/
   player-photo.js       Foto de perfil nos avatares (endereços assinados em lote)
   offline-card.js       Cartão QR guardado no dispositivo (ecrã de recurso sem rede)
   tactical-court.js     Campo em SVG + exercício de decisão (todas as posições)
+  training-ai-core.js   Treino criado pelo Claude: lógica pura (conselho de intensidade, texto do bloco, ordem da gravação)
+  drill-anim.js         Campo animado de um exercício (passos, setas, ◀ ⏯ ▶)
   report-sheet.js       Folha A4 imprimível: janela, estilos e blocos comuns
   athlete-report.js     Ficha do atleta imprimível (usa report-sheet)
   game-report.js        Resumo pós-jogo imprimível (usa report-sheet)
@@ -442,6 +444,8 @@ src/
     treino.js           Secção Treino (separadores Exercícios + Decisão Tática)
     tatica.js           Decisão Tática (cenários por posição; atleta responde no portal)
     exercicios.js       Biblioteca de exercícios do clube (+ escolher da biblioteca)
+    treino-ia.js        Treino criado pelo Claude: formulário, troca de um exercício, estado das animações
+    treino-apresentacao.js Apresentação do treino em diapositivos (curva de carga + um por exercício)
     treinadores.js      Vista Treinadores
     definicoes.js       Vista Definições (época, meta, escalões, limiares)
     nova-epoca.js       Assistente de viragem de época (só coordenador)
@@ -483,6 +487,9 @@ supabase/tatica.sql            Decisão Tática: cenários de leitura de jogo + 
 supabase/scout.sql             Scout ao vivo: uma linha por jogo, ações em jsonb (RLS por equipa)
 supabase/exercicios.sql        Biblioteca de exercícios (tabela + ligação ao plano de treino)
 supabase/plano-links.sql       Ligações (URL) no plano de treino, nos blocos e na biblioteca
+supabase/treino-ia.sql         Treino criado pelo Claude: intensidade/animação, interruptor por clube, registo das chamadas
+supabase/functions/generate-training Edge Function que fala com o Claude (plan/animate/swap); _shared/training-ai.js tem o prompt, os schemas e as validações
+tests/                 Testes da lógica pura (`npm test`, node --test)
 supabase/painel-avisos.sql     Limiares do clube + avisos escolhidos por utilizador
 supabase/resumo-semanal.sql    Resumo semanal (notificação + push) e limiares de queda
 supabase/web-push.sql          Web Push: trigger em notifications -> Edge Function send-push
@@ -2233,6 +2240,74 @@ separador antes de navegar (usado pelos cartões do Painel).
   o original. O cabeçalho só se preenche onde está vazio, e copiam-se só as
   colunas que a linha tem, para não partir num clube com migrações por
   correr.
+- **Treino criado pelo Claude** (`supabase/treino-ia.sql`, Edge Function
+  `generate-training`, `views/treino-ia.js`, `views/treino-apresentacao.js`,
+  `drill-anim.js`; desenho em
+  `docs/superpowers/specs/2026-12-04-treino-ia-design.md`): o treinador ficava
+  preso sem ideias para o treino de logo, e sobretudo sem formas de o variar
+  conforme a intensidade. No plano de um treino há "✨ Criar com o Claude":
+  escolhe-se a intensidade e os aspetos a treinar, e sai um treino em blocos,
+  cada um com o seu texto, a sua intensidade e uma animação no campo.
+  - **A intensidade é do treinador.** A app dá o CONSELHO do dia
+    (`intensityAdvice`: véspera de jogo → baixa, dois dias → média, três ou
+    quatro → alta a máxima, fase de pausa → baixa a média), mas nenhum botão
+    vem escolhido. Quem conhece o cansaço do plantel é quem o treina.
+  - **O resultado é o plano de SEMPRE**, não um ecrã à parte: editável,
+    copiável ("Copiar de outro treino") e guardável na biblioteca. O texto
+    longo (desenvolvimento, pontos-chave, progressão, simplificação, "se
+    houver limitadas") vai para `description` com títulos fixos
+    (`composeDescription`/`parseDescription`) — continua a editar-se no
+    formulário do bloco, e um texto escrito à mão sem títulos lê-se como
+    "Desenvolvimento".
+  - **O acesso é um INTERRUPTOR por clube** (`organizations.ai_training_enabled`,
+    nasce desligado, só o admin da plataforma o liga — Plataforma → "Treino
+    com o Claude"), e não o módulo `ia` do plano: os planos `trial`/`pro`
+    mapeiam para Clube+ (fail-open), e isso dava chamadas pagas sem limite a
+    qualquer clube em demonstração. A Edge Function verifica-o a cada pedido,
+    com o papel (coordenador, ou treinador DA equipa do treino), o estado do
+    clube e a modalidade (só voleibol).
+  - **Nenhum texto da fisio sai do clube.** O contexto que vai para a
+    Anthropic são CONTAGENS: quantas atletas por posição, quantas limitadas,
+    em recuperação ou indisponíveis. Nunca nomes, nunca
+    `athlete_availability.limitations` — é texto livre, onde cabe um
+    diagnóstico. A função lê com o JWT de quem chama (o RLS vale).
+  - **A função PROPÕE; a app GRAVA.** Devolve JSON e quem escreve no plano é
+    o browser, pelos caminhos de sempre — o RLS de `training_plan_items`
+    continua a decidir. A chave de serviço só serve para o registo em
+    `ai_generations` (uma linha por chamada: clube, quem, ação, tokens), que é
+    onde se constroem limites por clube quando a ferramenta abrir a outros.
+  - **Os novos entram ANTES de os antigos saírem** (`planReplaceOps`): uma
+    falha a meio deixa, no pior caso, os dois blocos — nunca o treinador sem
+    treino. Substituir um plano com blocos pede confirmação. Fechar o
+    formulário a meio do pedido descarta a resposta: gravar pelas costas
+    apagava os blocos de quem desistiu.
+  - **O que o Claude devolve é VALIDADO no servidor** antes de chegar à app
+    (saída estruturada com JSON schema, e depois `validatePlan` — os minutos
+    dos blocos somam a duração do treino ±15% —, `validateBlock`,
+    `validateAnimation`: peças dentro do campo, passo 0 com todas). Com erros,
+    UMA nova tentativa a dizer quais; à segunda, erro em português.
+  - **As animações chegam DEPOIS do treino, em paralelo, bloco a bloco**
+    (`animateMissing`): o treino aparece em segundos e cada campo vai
+    aparecendo ("A desenhar a animação…"). Uma animação que falha não estraga
+    o treino — o bloco fica com o texto e "Tentar de novo". O formato é em
+    METROS no sistema do campo tático (rede em y=3), por isso serve ao
+    telemóvel e ao projetor sem mudar nada; o campo desenha-se uma vez e só as
+    peças se mexem (transição CSS), com ◀ ⏯ ▶ e calado com
+    `prefers-reduced-motion`.
+  - **"Trocar este exercício" pede o PORQUÊ** (motivos de um toque — "faltam
+    bolas", "muito longo", "já fizemos esta semana"… — ou escrito): é ele que
+    faz a troca acertar à primeira. Troca-se só aquele bloco, no mesmo lugar.
+  - **A apresentação é de quem LÊ o plano** (▶ Apresentação, em qualquer
+    plano com blocos): a capa com a curva de carga (altura = intensidade,
+    largura = tempo) e um diapositivo por exercício, a deslizar ao dedo. No
+    tablet deitado o campo fica ao lado do texto; no telemóvel, em cima.
+  - **A biblioteca leva a intensidade e a animação** de um bloco guardado lá,
+    e puxar da biblioteca trá-las de volta (a regra da cópia). O formulário
+    da biblioteca não as tem, por isso editar um exercício não as apaga.
+  - Sem a migração o botão não aparece (`state.aiTrainingReady`, sondado no
+    `loadAll`) — a linha do `birthDateReady()`.
+  - **Fica para depois**: treinos a partir do scout do último jogo, e limites
+    de uso por clube.
 - **Ligações no plano de treino** (`supabase/plano-links.sql`): nem todo o
   trabalho do treinador nasce aqui. O plano é muitas vezes montado noutra app
   (um quadro tático, uma folha partilhada) e o exercício tem um vídeo. Sem
