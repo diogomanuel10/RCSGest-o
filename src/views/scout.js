@@ -23,7 +23,7 @@ import {
 import { esc, emptyHTML, wireEmptyAction, loadingHTML, errorHTML } from '../ui.js';
 import { openModal, confirmDialog, wireDialog } from '../modal.js';
 import { canEdit, isCoordenador } from '../permissions.js';
-import { myTeams, teamById, teamName, gameResult } from '../compute.js';
+import { myTeams, teamById, teamName, gameResult, inCurrentSeason } from '../compute.js';
 import { toastOk, toastError, toastInfo } from '../toast.js';
 import {
   ACT, COLS, ROWS, SYM, QN, MAX_SETS, emptyData, derive, court, setWinner, setsWon, hasPoints,
@@ -46,6 +46,12 @@ let loadError = '';
 const seasonCache = new Map(); // teamId -> { at, games }
 let seasonOpen = false;
 let evoOpen = false; // "Evolução da equipa" aberta no cartão da época
+// Só a época em vigor (`seasonStart()`), ou todas. Os totais, a evolução e o
+// "Por posição" misturavam anos: o side-out de um plantel que já não existe a
+// puxar a média do de agora. As épocas anteriores continuam a um toque.
+let allSeasons = false;
+// Os jogos de uma equipa que entram nas contas, conforme a escolha acima.
+const scopedRows = (teamId) => state.scouts.filter((r) => r.team_id === teamId && (allSeasons || inCurrentSeason(r.game_date)));
 // "Jogos" (a lista e os totais) ou "Por posição" (as atletas da mesma posição
 // lado a lado — `views/scout-positions.js`).
 let scoutMode = 'jogos';
@@ -191,7 +197,11 @@ export function renderScout(container) {
     teamFilter = recent ? recent.team_id : teams[0]?.id || '';
   }
   const team = teamById(teamFilter);
-  const rows = state.scouts.filter((r) => r.team_id === teamFilter);
+  const teamRows = state.scouts.filter((r) => r.team_id === teamFilter);
+  const rows = scopedRows(teamFilter);
+  const older = teamRows.filter((r) => !inCurrentSeason(r.game_date)).length;
+  const seasonName = allSeasons ? 'Todas as épocas' : `Época${state.settings?.season ? ` ${state.settings.season}` : ''}`;
+  const scopeBtn = older ? `<button class="btn btn--ghost btn--sm" type="button" id="season-scope" aria-pressed="${allSeasons}">${allSeasons ? 'Só esta época' : `Épocas anteriores (${older})`}</button>` : '';
   const fin = rows.filter((r) => r.status === 'terminado');
   const v = fin.filter((r) => resultOf(r).res === 'V').length;
   // As derrotas contam-se, não se deduzem: um jogo terminado a meio (1–1, um
@@ -250,7 +260,7 @@ export function renderScout(container) {
     <section class="card">
       <div class="scout-season">
         <div>
-          <h2 class="section-title" style="font-size:1.05rem;margin:0">Época · ${esc(teamName(team))}</h2>
+          <h2 class="section-title" style="font-size:1.05rem;margin:0">${esc(seasonName)} · ${esc(teamName(team))}</h2>
           <div class="scout-chips">
             <span class="badge badge--info">${fin.length} jogo${fin.length === 1 ? '' : 's'}</span>
             <span class="badge badge--ok">${v} V</span>
@@ -259,6 +269,7 @@ export function renderScout(container) {
           </div>
         </div>
         <div class="cell-actions">
+          ${scopeBtn}
           <button class="btn btn--ghost btn--sm" type="button" id="season-toggle" ${fin.length ? '' : 'disabled'} aria-expanded="${seasonOpen}">${seasonOpen ? 'Esconder totais' : 'Totais por atleta'}</button>
           <button class="btn btn--ghost btn--sm" type="button" id="evo-toggle" ${fin.length ? '' : 'disabled'} aria-expanded="${evoOpen}">${evoOpen ? 'Esconder evolução' : 'Evolução da equipa'}</button>
           <button class="btn btn--ghost btn--sm" type="button" id="season-sheet" ${fin.length ? '' : 'disabled'}>Folha da época</button>
@@ -297,7 +308,7 @@ export function renderScout(container) {
           }).join('')}
         </ul>
       </section>`
-      : emptyHTML('Ainda não há jogos scoutados nesta equipa. No separador Jogos, carrega em "Fazer scout" no jogo, ou cria um aqui.', {
+      : emptyHTML(older && !allSeasons ? `Ainda não há jogos scoutados nesta época. Os ${older} das épocas anteriores estão em "Épocas anteriores".` : 'Ainda não há jogos scoutados nesta equipa. No separador Jogos, carrega em "Fazer scout" no jogo, ou cria um aqui.', {
         icone: '🏐', action: editable ? { key: 'scout-new', label: '+ Scout de um jogo' } : null,
       })}
     `}
@@ -318,6 +329,7 @@ export function renderScout(container) {
   container.querySelectorAll('[data-sheet]').forEach((b) => b.addEventListener('click', () => exportOne(b.dataset.sheet, 'sheet')));
   container.querySelectorAll('[data-xlsx]').forEach((b) => b.addEventListener('click', () => exportOne(b.dataset.xlsx, 'xlsx')));
   container.querySelector('#season-toggle')?.addEventListener('click', () => { seasonOpen = !seasonOpen; renderScout(container); });
+  container.querySelector('#season-scope')?.addEventListener('click', () => { allSeasons = !allSeasons; renderScout(container); });
   container.querySelector('#evo-toggle')?.addEventListener('click', () => { evoOpen = !evoOpen; renderScout(container); });
   container.querySelector('#season-sheet')?.addEventListener('click', () => exportSeason('sheet'));
   container.querySelector('#season-xlsx')?.addEventListener('click', () => exportSeason('xlsx'));
@@ -413,7 +425,7 @@ function liveLabel(r) {
 // Todos os jogos (com as ações) de uma equipa. Guarda-se em cache enquanto a
 // lista não mudar — abrir e fechar os totais não volta a descarregar a época.
 async function seasonGames(teamId) {
-  const rows = state.scouts.filter((r) => r.team_id === teamId);
+  const rows = scopedRows(teamId);
   const stamp = rows.map((r) => `${r.id}:${r.updated_at}`).join('|');
   const hit = seasonCache.get(teamId);
   if (hit && hit.stamp === stamp) return hit.games;

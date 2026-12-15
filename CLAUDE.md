@@ -481,6 +481,7 @@ supabase/notificacoes-atleta.sql Notificações para o atleta (agenda + convocat
 supabase/resultados.sql        Resultado dos jogos (final + parciais) e pontos jogados
 supabase/tatica.sql            Decisão Tática: cenários de leitura de jogo + respostas
 supabase/scout.sql             Scout ao vivo: uma linha por jogo, ações em jsonb (RLS por equipa)
+supabase/inicio-epoca.sql      Dia em que a época começa (settings.season_start)
 supabase/exercicios.sql        Biblioteca de exercícios (tabela + ligação ao plano de treino)
 supabase/plano-links.sql       Ligações (URL) no plano de treino, nos blocos e na biblioteca
 supabase/painel-avisos.sql     Limiares do clube + avisos escolhidos por utilizador
@@ -3090,6 +3091,21 @@ separador antes de navegar (usado pelos cartões do Painel).
     e um `loadAll()` no fim. Chamar `archiveRow` por atleta faria 200 idas à
     base de dados e 200 toasts numa operação que é conceptualmente uma só.
   - Nada é apagado: quem sai fica arquivado e pode ser reposto nos Arquivados.
+- **Onde começa a época** (`supabase/inicio-epoca.sql`, `seasonStart()` /
+  `inCurrentSeason()` em `compute.js`): a época era só uma etiqueta
+  ("2026/2027"), e tudo o que se chamava "da época" misturava anos — os
+  totais, a evolução e o "Por posição" do Scout, e no portal o "antes e
+  agora", os erros por jogo e o "mais do que costumas", que comparavam a
+  atleta com a que ela era há dois anos, noutro escalão.
+  - Vale `settings.season_start`; sem ela, o **1 de agosto** do primeiro ano
+    da etiqueta (é como quase todos os clubes contam). Nasce nula de
+    propósito: a regra por omissão serve, e não há nada a semear.
+  - A **viragem de época escreve-a** (o dia em que se virou) e o coordenador
+    corrige-a nas Definições → Estrutura, no cartão "Virar a época". Sem a
+    migração o campo não aparece e conta o 1 de agosto.
+  - **As épocas anteriores não desaparecem**: no Scout do treinador e nos
+    jogos da atleta há "Épocas anteriores (N)", que alarga as contas a tudo.
+    Um jogo antigo aberto compara-se com os jogos da época dele.
 - **Relatórios imprimíveis** (`report-sheet.js` + `athlete-report.js` /
   `game-report.js`): folhas A4 geradas no browser a partir do `state`, no molde
   do `players-qr.js` (janela nova, autónoma, com botão de imprimir). Servem

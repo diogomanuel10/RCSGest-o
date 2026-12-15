@@ -1,0 +1,17 @@
+-- =====================================================================
+-- Rumia — Dia em que a época começa
+-- =====================================================================
+-- A época era só uma etiqueta ("2026/2027"), e nada na app sabia onde ela
+-- começava. Por isso tudo o que se chama "da época" misturava anos: os totais
+-- e a evolução do Scout, o "antes e agora" da atleta e a média com que ela se
+-- compara ("mais do que costumas") contavam os jogos de há dois anos, de um
+-- plantel que já não existe.
+--
+-- A data vive na linha de definições do clube, ao lado da etiqueta. Fica
+-- NULA de propósito: sem ela a app deriva o 1 de agosto do primeiro ano da
+-- etiqueta (ver `seasonStart()` em compute.js), que é como quase todos os
+-- clubes contam. O assistente de viragem de época escreve-a (o dia em que se
+-- virou), e o coordenador pode corrigi-la nas Definições → Estrutura.
+--
+-- Pode correr-se mais do que uma vez.
+alter table settings add column if not exists season_start date;

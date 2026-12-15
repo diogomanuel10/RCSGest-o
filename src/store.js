@@ -1777,7 +1777,14 @@ export async function applySeasonRollover({ moves = [], archives = [], resets = 
 
   if (season) {
     const orgId = state.org?.id || state.profile?.org_id;
-    const query = supabase.from('settings').update({ season });
+    // Virar a época é também dizer onde ela começa: hoje. Sem isto a época
+    // nova só "começava" no 1 de agosto do ano da etiqueta (`seasonStart()`).
+    const patch = { season };
+    if ('season_start' in (state.settings || {})) {
+      const d = new Date();
+      patch.season_start = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    const query = supabase.from('settings').update(patch);
     const { error } = await (orgId ? query.eq('org_id', orgId) : query.eq('id', state.settings.id));
     if (error) throw error;
   }
