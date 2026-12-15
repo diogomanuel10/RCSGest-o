@@ -97,6 +97,9 @@ export const state = {
   // (RPC `my_scout_games`). `null` até o separador «A época» os pedir; vazio
   // se a migração ainda não correu.
   myScoutGames: null,
+  // A última carga falhou por rede (e não por falta da migração): o portal diz
+  // que não conseguiu e oferece tentar outra vez, em vez de "ainda não há jogos".
+  myScoutGamesFailed: false,
   // A `resposta-atendimento.sql` já correu? Dá à atleta o "vou / não posso"
   // do atendimento. Sem ela a RPC não existe, e um botão que só dá erro é
   // pior do que o aviso de antes ("avisa o teu treinador").
@@ -228,6 +231,7 @@ export function resetState() {
   state.physioRequestsReady = true;
   state.myAppointments = [];
   state.myScoutGames = null;
+  state.myScoutGamesFailed = false;
   state.apptResponseReady = true;
   state.calendarFeedReady = true;
   state.rehabExercises = [];
@@ -726,8 +730,14 @@ export function loadMyScoutGames() {
   if (state.profile?.role !== 'atleta') { state.myScoutGames = []; return Promise.resolve([]); }
   if (!myScoutLoading) {
     myScoutLoading = supabase.rpc('my_scout_games')
-      .then(({ data, error }) => { state.myScoutGames = error ? [] : (Array.isArray(data) ? data : []); })
-      .catch(() => { state.myScoutGames = []; })
+      .then(({ data, error }) => {
+        // Função por criar (migração por correr) é "não há jogos"; outra falha
+        // — quase sempre a rede do pavilhão — é "não consegui", e diz-se.
+        const missing = error && (error.code === 'PGRST202' || error.code === '42883');
+        state.myScoutGamesFailed = !!error && !missing;
+        state.myScoutGames = error ? [] : (Array.isArray(data) ? data : []);
+      })
+      .catch(() => { state.myScoutGamesFailed = true; state.myScoutGames = []; })
       .finally(() => { myScoutLoading = null; notify(); });
   }
   return myScoutLoading;

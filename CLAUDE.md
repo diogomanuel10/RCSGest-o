@@ -1722,8 +1722,13 @@ separador antes de navegar (usado pelos cartões do Painel).
     com a segunda, um toque feito menos de um segundo antes de "Sair"
     encontrava a gravação anterior "ok", o temporizador cancelado, e a ação
     ficava só no dispositivo. Fechar a app ou o separador (`pagehide`) faz uma
-    última tentativa. Ao reabrir, a cópia do dispositivo ganha se for mais
-    recente. O jogo em curso fica marcado no dispositivo
+    última tentativa. Ao reabrir, a cópia do dispositivo ganha **só se a
+    nuvem ainda for a versão de onde ela partiu** (`base`, o `updated_at` que
+    o dispositivo conhecia) — e não por ser "mais recente": isso comparava o
+    relógio do telemóvel com o do servidor, e um telemóvel adiantado reabria
+    uma cópia velha por cima do que outro dispositivo marcou. Se a nuvem
+    mudou entretanto, fica a nuvem e diz-se. A cópia apaga-se quando tudo
+    subiu, por isso uma cópia encontrada quer dizer "ações por enviar". O jogo em curso fica marcado no dispositivo
     (`rumia-scout-active`) e a secção oferece "Retomar".
   - **Um dispositivo marca de cada vez; os outros veem ao vivo.** Dois
     telemóveis a gravar o mesmo jogo era o último a gravar a apagar o que o
@@ -1773,6 +1778,14 @@ separador antes de navegar (usado pelos cartões do Painel).
       nenhum bloco". O **Excel leva sempre todas** — serve para cruzar jogos
       numa tabela dinâmica, e aí as colunas têm de ser as mesmas em todos.
     - Jogos sem escolha gravada (os de antes disto) marcam todas.
+  - **Um set acabado não leva mais ações** (`setOver`): com o "Set ganho" no
+    ecrã os botões continuavam a contar, e quem se esquecia do "Novo set"
+    metia os pontos seguintes no set errado (26–20, 27–20…). A ação pergunta
+    se passa ao set seguinte (ou termina o jogo, no 5.º) e não se grava; um
+    set dado por acabar por engano desfaz-se com "Anular última". O "Fim de
+    jogo" diz quando o último set ficou a meio. No cartão da época as
+    derrotas CONTAM-SE (um 1–1 de um jogo por acabar não é derrota) e esses
+    jogos dizem-se à parte, "sem vencedor".
   - **A formação vive num MODAL** e não no ecrã de jogo: acerta-se no
     aquecimento e entre sets, e durante o rally o ecrã é do campo e das ações.
     Abre sozinho quando o set ainda não tem formação ou quem serve. Antes do
@@ -1816,6 +1829,15 @@ separador antes de navegar (usado pelos cartões do Painel).
       contam os pontos que ela jogou (quem esteve em campo viu-se do banco).
     - **Só jogos TERMINADOS**: um jogo a meio, lido no balneário, é uma nota
       sem conversa nenhuma à volta.
+    - **São os jogos DELA, não os da equipa atual**: a RPC procura-a no
+      plantel copiado para o jogo (`data.roster`). Filtrava pela equipa, e na
+      viragem de época quem subia de escalão perdia o histórico todo e
+      passava a ver a época passada da equipa nova — jogos onde nunca esteve,
+      a dizer "não jogaste".
+    - **O adversário tem o género da equipa** (`maleTeam`/`W()` em
+      `portal.js`, de `teams.gender`): as frases falam dele a toda a hora ("o
+      bloco delas", "quando elas serviam") e estavam escritas só no feminino.
+      Sem género na equipa fica o feminino.
     - **É um separador e não uma secção de «A época»**: é a parte do portal
       que ela abre por gosto, depois de cada jogo, e trinta jogos entre as
       presenças e o material afogavam o resto. Aparece a quem tem jogos JÁ
@@ -1835,7 +1857,10 @@ separador antes de navegar (usado pelos cartões do Painel).
       Aberto por baixo da linha da lista, como estava, eram três vistas num
       scroll sem fim entre dois jogos.
       - **«O meu jogo»**: a frase (`heroParts`), quatro números exatos
-        (ações, pontos dela, erros, pontos em campo) e, por fundamento, uma
+        (ações, pontos dela, erros, pontos em campo) — os "pontos dela" só a
+        quem ataca, serve ou bloqueia; a quem não (a líbero) vão as **boas
+        ações** (`myHeadline`), que um zero a verde lia-se como não ter
+        jogado — e, por fundamento, uma
         **barra exata** (`fundCardHTML`) com todas as ações e os números por
         baixo. O erro tem largura mínima e riscas (a forma além da cor): é
         por ele nunca desaparecer que a barra substituiu as bolas no jogo.
@@ -1952,6 +1977,9 @@ separador antes de navegar (usado pelos cartões do Painel).
     - Carrega-se só ao abrir o separador (`loadMyScoutGames`): são as ações
       da época inteira, e o portal abre-se quase sempre para ver o treino de
       logo. Sem a migração a chamada falha e diz que ainda não há jogos.
+      **Uma falha de REDE não é "não há jogos"** (`myScoutGamesFailed`): no
+      pavilhão dizia que não havia estatística nenhuma e ficava assim até
+      puxar para atualizar. Diz que não conseguiu e tem "Tentar de novo".
     - **O detalhe dela** (zona do serviço, zona da receção, tipo de erro) só
       existe nos jogos em que o treinador o marcou, e entra no campo e na
       frase: para onde serviu e em quantos ganhámos o ponto (só a BOA notícia
