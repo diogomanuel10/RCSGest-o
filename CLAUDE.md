@@ -482,6 +482,7 @@ supabase/resultados.sql        Resultado dos jogos (final + parciais) e pontos j
 supabase/tatica.sql            Decisão Tática: cenários de leitura de jogo + respostas
 supabase/scout.sql             Scout ao vivo: uma linha por jogo, ações em jsonb (RLS por equipa)
 supabase/inicio-epoca.sql      Dia em que a época começa (settings.season_start)
+supabase/autoavaliacao.sql     Autoavaliação pós-jogo da atleta (12h depois do jogo) + aviso por pg_cron
 supabase/exercicios.sql        Biblioteca de exercícios (tabela + ligação ao plano de treino)
 supabase/plano-links.sql       Ligações (URL) no plano de treino, nos blocos e na biblioteca
 supabase/painel-avisos.sql     Limiares do clube + avisos escolhidos por utilizador
@@ -2257,6 +2258,41 @@ separador antes de navegar (usado pelos cartões do Painel).
     sai da janela de impressão) e o Excel com tudo — Jogos, Atletas (época),
     Atleta x Jogo e Ações, uma por linha — porque quem quer cruzar a época
     numa tabela dinâmica precisa das ações em bruto e não só dos totais.
+- **Autoavaliação pós-jogo** (`supabase/autoavaliacao.sql`,
+  `game_self_reviews`; `selfReviewHTML` em `portal.js`, `selfReviewsBlock` em
+  `views/scout.js`): o Scout diz o que aconteceu, não diz como a atleta o
+  viveu. Nas 12 horas a seguir a um jogo, o «Hoje» do portal abre com quatro
+  perguntas — como te sentiste (5 caras, 😣 a 😄), o que correu melhor e o que
+  queres melhorar (um fundamento cada) e, opcional, uma frase ao treinador.
+  - **São toques e não texto**: a caminho de casa ninguém escreve um
+    parágrafo. Os toques mudam o rascunho (`srDraft`) sem re-desenhar o
+    portal; respondido, o cartão encolhe para a confirmação com "Mudar" (é
+    dela até a janela fechar) e desaparece sozinho quando fecha.
+  - **A janela é do servidor** (`self_review_opens`): abre quando o jogo acaba
+    (hora de fim; sem ela, 2 horas depois do início; sem hora, às 20h) e fecha
+    12 horas depois. `selfReviewWindow` em `compute.js` é o espelho, só para
+    não desenhar um cartão que já não aceita resposta. Passada a janela já não
+    é uma autoavaliação, é uma reconstrução.
+  - **Responde quem foi convocada**; sem convocatória, o plantel
+    (`self_review_roster`). Perguntar a quem não foi ao jogo é dizer-lhe que
+    ninguém reparou.
+  - **Escreve-se só pela RPC** `submit_self_review` (`security definer`,
+    `org_id` à mão). Lê a própria, o coordenador e o treinador das equipas que
+    treina — a direção fica de fora: é uma conversa entre a atleta e quem a
+    treina.
+  - **O aviso sai UMA vez por jogo**, pelo pg_cron (`send_self_review_prompts`,
+    a cada 15 min, com `self_review_prompts` a guardar os jogos já avisados), e
+    só nas 3 horas a seguir a abrir: um jogo de antes disto não manda avisos
+    fora de horas. **A frase ao treinador avisa-o** (é uma mensagem para ele);
+    as caras e os fundamentos não — vinte notificações por jogo ensinavam-no a
+    ignorar o sino.
+  - **O treinador lê-as no detalhe do jogo do Scout**, ao lado do que o Scout
+    mediu nesse fundamento ("A melhorar: Receção (scout: 8 de 10 receções
+    boas)") — é aí que está a conversa. Só com 3 ações ou mais; quem se sentiu
+    mal (😣/🙁) leva a barra âmbar. "N de M responderam" e se a janela ainda
+    está aberta.
+  - Sem a migração nada disto aparece (`state.selfReviewsReady`, falso quando
+    a tabela não existe) — a linha do `birthDateReady()`.
 - **Biblioteca de exercícios** (`supabase/exercicios.sql`, `views/exercicios.js`):
   o plano de treino escrevia-se de raiz todas as semanas. A biblioteca guarda
   cada exercício UMA vez e o plano passa a ser uma escolha ("Da biblioteca" no

@@ -100,6 +100,11 @@ export const state = {
   // A última carga falhou por rede (e não por falta da migração): o portal diz
   // que não conseguiu e oferece tentar outra vez, em vez de "ainda não há jogos".
   myScoutGamesFailed: false,
+  // As autoavaliações pós-jogo DELA (`supabase/autoavaliacao.sql`). `null`
+  // até o portal as pedir; `selfReviewsReady` fica falso sem a migração, e
+  // aí o cartão não aparece (a linha do `birthDateReady()`).
+  mySelfReviews: null,
+  selfReviewsReady: true,
   // A `resposta-atendimento.sql` já correu? Dá à atleta o "vou / não posso"
   // do atendimento. Sem ela a RPC não existe, e um botão que só dá erro é
   // pior do que o aviso de antes ("avisa o teu treinador").
@@ -232,6 +237,8 @@ export function resetState() {
   state.myAppointments = [];
   state.myScoutGames = null;
   state.myScoutGamesFailed = false;
+  state.mySelfReviews = null;
+  state.selfReviewsReady = true;
   state.apptResponseReady = true;
   state.calendarFeedReady = true;
   state.rehabExercises = [];
@@ -741,6 +748,54 @@ export function loadMyScoutGames() {
       .finally(() => { myScoutLoading = null; notify(); });
   }
   return myScoutLoading;
+}
+
+// --- Autoavaliação pós-jogo -------------------------------------------------
+// Tabela por criar = migração por correr: o cartão some em vez de dar erro.
+const selfReviewsMissing = (error) => error && (error.code === '42P01' || error.code === 'PGRST205'
+  || error.code === 'PGRST202' || /game_self_reviews|submit_self_review/.test(error.message || ''));
+
+let mySelfLoading = null;
+export function loadMySelfReviews() {
+  if (!mySelfLoading) {
+    mySelfLoading = supabase.from('game_self_reviews')
+      .select('id, event_id, player_id, feeling, best, improve, note, updated_at')
+      .order('created_at', { ascending: false })
+      .limit(200)
+      .then(({ data, error }) => {
+        if (selfReviewsMissing(error)) state.selfReviewsReady = false;
+        state.mySelfReviews = error ? [] : (data || []);
+      })
+      .catch(() => { state.mySelfReviews = []; })
+      .finally(() => { mySelfLoading = null; notify(); });
+  }
+  return mySelfLoading;
+}
+
+// As autoavaliações de um jogo (o treinador, no detalhe do Scout). O RLS
+// recorta-as: o treinador só lê as das equipas que treina.
+export async function loadSelfReviews(eventId) {
+  const { data, error } = await supabase.from('game_self_reviews')
+    .select('id, event_id, player_id, feeling, best, improve, note, updated_at')
+    .eq('event_id', eventId);
+  if (error) {
+    if (selfReviewsMissing(error)) { state.selfReviewsReady = false; return null; }
+    throw error;
+  }
+  return data || [];
+}
+
+// A atleta responde (ou muda a resposta, dentro das 12 horas). Silencioso:
+// o cartão do portal mostra a confirmação no sítio onde se respondeu.
+export async function submitSelfReview(eventId, { feeling, best = null, improve = null, note = null }) {
+  const { data, error } = await supabase.rpc('submit_self_review', {
+    p_event_id: eventId, p_feeling: feeling, p_best: best, p_improve: improve, p_note: note,
+  });
+  if (error) throw error;
+  const list = (state.mySelfReviews || []).filter((r) => r.event_id !== eventId);
+  state.mySelfReviews = [data, ...list];
+  notify();
+  return data;
 }
 
 // A atleta responde a um atendimento de fisioterapia: 'vou' ou 'nao_posso'

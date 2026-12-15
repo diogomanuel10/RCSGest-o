@@ -18,13 +18,13 @@
 import {
   state, loadScouts, loadScoutData, createScout, saveScoutData, deleteScout, notifyScouts,
   claimScout, releaseScout, scoutHeartbeat, loadScoutStamp, subscribeScout,
-  saveGameResult, saveGameParticipation, dbErrorMessage, loadPlayerScoutGames,
+  saveGameResult, saveGameParticipation, dbErrorMessage, loadPlayerScoutGames, loadSelfReviews,
 } from '../store.js';
 import { renderAthleteGamePreview } from './portal.js';
 import { esc, emptyHTML, wireEmptyAction, loadingHTML, errorHTML } from '../ui.js';
 import { openModal, confirmDialog, wireDialog } from '../modal.js';
 import { canEdit, isCoordenador } from '../permissions.js';
-import { myTeams, teamById, teamName, gameResult, inCurrentSeason, eventDateTime, seasonStart } from '../compute.js';
+import { myTeams, teamById, teamName, gameResult, inCurrentSeason, eventDateTime, seasonStart, selfReviewWindow } from '../compute.js';
 import { toastOk, toastError, toastInfo } from '../toast.js';
 import {
   ACT, COLS, ROWS, SYM, QN, MAX_SETS, emptyData, derive, court, setWinner, setsWon, hasPoints,
@@ -775,6 +775,7 @@ function paintDetail(container, box, st) {
   const f = st.filter;
   box.innerHTML = `
     ${g.status === 'terminado' ? analysisBlock(g.data, st.season) : ''}
+    ${selfReviewsBlock(g, st)}
     <div class="cell-actions">${setFilterHTML(g.data, f)}</div>
     ${patternsBlock([g.data], f, { open: st.open || (st.open = new Set()) })}
     ${statsBlock([g.data], f, { played: pointsPlayed(f === 'all' ? g.data : { ...g.data, events: g.data.events.filter((e) => e.set === Number(f)) }) })}
@@ -786,6 +787,15 @@ function paintDetail(container, box, st) {
       <button class="btn btn--ghost btn--sm" type="button" data-d-close>Fechar</button>
     </div>`;
   wirePatterns(box, st.open);
+  // As autoavaliações chegam depois do primeiro desenho (uma pergunta por jogo,
+  // e só quando o jogo está ligado ao calendário).
+  if (g.event_id && st.reviews === undefined && state.selfReviewsReady !== false) {
+    st.reviews = null;
+    loadSelfReviews(g.event_id)
+      .then((rows) => { st.reviews = rows; })
+      .catch(() => { st.reviews = false; })
+      .finally(() => { if (box.isConnected && openGameId === g.id) paintDetail(container, box, st); });
+  }
   box.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => {
     st.filter = b.dataset.set;
     paintDetail(container, box, st);
@@ -808,6 +818,58 @@ function paintDetail(container, box, st) {
       if (LS.get(ACTIVE_KEY) === g.id) LS.del(ACTIVE_KEY);
     } catch (err) { toastError(dbErrorMessage(err)); }
   });
+}
+
+// --- Autoavaliação das atletas ---------------------------------------------------
+//
+// O que cada atleta disse do jogo nas 12 horas a seguir (`autoavaliacao.sql`),
+// ao lado do que o Scout mediu. É aí que está a conversa: "achas que
+// recebeste mal, e o scout diz 8 em 10 boas" ou "dizes que o serviço correu
+// bem, e foram 4 à rede". O número do Scout só aparece com 3 ações ou mais
+// nesse fundamento — com duas, a comparação é ruído.
+const SR_FACES = { 1: ['😣', 'Muito mal'], 2: ['🙁', 'Mal'], 3: ['😐', 'Assim-assim'], 4: ['🙂', 'Bem'], 5: ['😄', 'Muito bem'] };
+function selfReviewsBlock(g, st) {
+  if (!g.event_id || g.status !== 'terminado' || state.selfReviewsReady === false) return '';
+  if (st.reviews === undefined || st.reviews === null) {
+    return '<section class="scout-part"><h3 class="scout-part__title">Autoavaliação das atletas</h3><p class="muted" style="margin:0">A carregar…</p></section>';
+  }
+  if (st.reviews === false) return '';
+  const ev = state.events.find((e) => e.id === g.event_id);
+  const win = ev ? selfReviewWindow(ev) : null;
+  const now = new Date();
+  const squad = ev && (state.squads || []).find((s) => s.event_id === ev.id);
+  const squadIds = squad ? state.squadPlayers.filter((sp) => sp.squad_id === squad.id).map((sp) => sp.player_id) : [];
+  const expected = squadIds.length || (g.data.roster || []).length;
+  const nameOf = (pid) => (g.data.roster || []).find((r) => r.id === pid)?.name
+    || state.players.find((p) => p.id === pid)?.name || 'Atleta';
+  const c = counts([g.data]);
+  const scoutSays = (pid, k) => {
+    if (!k) return '';
+    const q = QUALITY.find((x) => x.k === k);
+    const o = qualityOf(c[pid] || {}, k);
+    if (!q || o.n < 3) return '';
+    return ` <span class="muted">(scout: ${o.good} de ${o.n} ${esc(q.what)})</span>`;
+  };
+  const label = (k) => QUALITY.find((x) => x.k === k)?.label || '';
+  const rows = st.reviews.slice().sort((a, b) => a.feeling - b.feeling);
+  const status = win && now < win.opens ? 'Abre quando o jogo acabar.'
+    : win && now <= win.closes ? `Aberta até às ${win.closes.toTimeString().slice(0, 5)}${win.closes.toDateString() !== now.toDateString() ? ' de amanhã' : ''}.`
+      : 'Fechada.';
+  const avg = rows.length ? rows.reduce((a, r) => a + r.feeling, 0) / rows.length : null;
+  return `<section class="scout-part">
+    <h3 class="scout-part__title">Autoavaliação das atletas</h3>
+    <p class="muted" style="margin:0 0 0.5rem">${rows.length} de ${expected} responderam · ${esc(status)}${avg != null ? ` · média ${SR_FACES[Math.round(avg)][0]} ${avg.toFixed(1).replace('.', ',')}` : ''}</p>
+    ${rows.length ? `<ul class="sr-list">${rows.map((r) => `
+      <li class="sr-row${r.feeling <= 2 ? ' sr-row--low' : ''}">
+        <span class="sr-row__face" title="${esc(SR_FACES[r.feeling][1])}" aria-label="${esc(SR_FACES[r.feeling][1])}">${SR_FACES[r.feeling][0]}</span>
+        <div class="sr-row__body">
+          <strong>${esc(nameOf(r.player_id))}</strong>
+          ${r.best ? `<span>Melhor: ${esc(label(r.best))}${scoutSays(r.player_id, r.best)}</span>` : ''}
+          ${r.improve ? `<span>A melhorar: ${esc(label(r.improve))}${scoutSays(r.player_id, r.improve)}</span>` : ''}
+          ${r.note ? `<span class="sr-row__note">“${esc(r.note)}”</span>` : ''}
+        </div>
+      </li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Ainda ninguém respondeu. As atletas com conta recebem um aviso quando o jogo acaba.</p>'}
+  </section>`;
 }
 
 // --- "Ver como a atleta vê" ---------------------------------------------------
