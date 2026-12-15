@@ -18,12 +18,13 @@
 import {
   state, loadScouts, loadScoutData, createScout, saveScoutData, deleteScout, notifyScouts,
   claimScout, releaseScout, scoutHeartbeat, loadScoutStamp, subscribeScout,
-  saveGameResult, saveGameParticipation, dbErrorMessage,
+  saveGameResult, saveGameParticipation, dbErrorMessage, loadPlayerScoutGames,
 } from '../store.js';
+import { renderAthleteGamePreview } from './portal.js';
 import { esc, emptyHTML, wireEmptyAction, loadingHTML, errorHTML } from '../ui.js';
 import { openModal, confirmDialog, wireDialog } from '../modal.js';
 import { canEdit, isCoordenador } from '../permissions.js';
-import { myTeams, teamById, teamName, gameResult, inCurrentSeason, eventDateTime } from '../compute.js';
+import { myTeams, teamById, teamName, gameResult, inCurrentSeason, eventDateTime, seasonStart } from '../compute.js';
 import { toastOk, toastError, toastInfo } from '../toast.js';
 import {
   ACT, COLS, ROWS, SYM, QN, MAX_SETS, emptyData, derive, court, setWinner, setsWon, hasPoints,
@@ -780,6 +781,7 @@ function paintDetail(container, box, st) {
     <div class="scout-inline__actions">
       ${editable ? '<button class="btn btn--danger btn--sm" type="button" data-d-del>Apagar scout</button>' : ''}
       <span style="flex:1"></span>
+      ${g.status === 'terminado' ? '<button class="btn btn--ghost btn--sm" type="button" data-d-athlete>Ver como a atleta vê</button>' : ''}
       ${editable ? `<button class="btn btn--ghost btn--sm" type="button" data-d-resume>${g.status === 'terminado' ? 'Corrigir' : 'Continuar'}</button>` : ''}
       <button class="btn btn--ghost btn--sm" type="button" data-d-close>Fechar</button>
     </div>`;
@@ -789,6 +791,7 @@ function paintDetail(container, box, st) {
     paintDetail(container, box, st);
   }));
   box.querySelector('[data-d-resume]')?.addEventListener('click', () => openScoutById(g.id));
+  box.querySelector('[data-d-athlete]')?.addEventListener('click', () => openAthleteView(g));
   box.querySelector('[data-d-close]').addEventListener('click', () => {
     openGameId = null;
     renderScout(container);
@@ -805,6 +808,110 @@ function paintDetail(container, box, st) {
       if (LS.get(ACTIVE_KEY) === g.id) LS.del(ACTIVE_KEY);
     } catch (err) { toastError(dbErrorMessage(err)); }
   });
+}
+
+// --- "Ver como a atleta vê" ---------------------------------------------------
+//
+// O treinador escolhe uma atleta do plantel do jogo e vê a página que ela tem
+// no portal — a mesma função de desenho (`renderAthleteGamePreview`), com os
+// dados recortados como o `my_scout_games` os entrega: só ela no plantel e as
+// ações das colegas sem dono. Serve para saber o que ela leu antes da
+// conversa de terça, e para confirmar que o portal não diz nada que não deva.
+// Os jogos com que se compara são os DELA (pelo plantel copiado para o jogo),
+// da época do jogo — a regra do portal.
+function asAthleteSees(row, pid) {
+  const d = row.data || {};
+  return {
+    id: row.id,
+    opponent: row.opponent,
+    game_date: row.game_date,
+    competition: row.competition || null,
+    data: {
+      v: d.v, cur: d.cur, cols: d.cols,
+      sets: d.sets || [],
+      roster: (d.roster || []).filter((r) => String(r.id) === String(pid)),
+      events: (d.events || []).map((e) => {
+        if (e.t === 'SUB' || String(e.pid) === String(pid)) return e;
+        const { pid: _drop, ...rest } = e;
+        return rest;
+      }),
+    },
+  };
+}
+
+function openAthleteView(g) {
+  const roster = (g.data.roster || []).slice().sort((a, b) => numOf(a) - numOf(b));
+  const played = pointsPlayed(g.data);
+  const acted = new Set((g.data.events || []).map((e) => e.pid).filter(Boolean));
+  const male = teamById(g.team_id)?.gender === 'M';
+  const ov = document.createElement('div');
+  ov.className = 'modal-overlay';
+  ov.innerHTML = `
+    <div class="modal card modal--wide scout-asathlete" role="dialog" aria-modal="true" aria-labelledby="sc-aa-title">
+      <div class="modal__head">
+        <h2 class="section-title" id="sc-aa-title">Ver como a atleta vê</h2>
+        <button class="modal__close" type="button" aria-label="Fechar">&times;</button>
+      </div>
+      <div class="scout-asathlete__body"></div>
+    </div>`;
+  const body = ov.querySelector('.scout-asathlete__body');
+  const cache = new Map(); // pid -> jogos dela, já recortados
+  let closeDlg = () => {};
+
+  const pick = () => {
+    body.innerHTML = `
+      <p class="muted" style="margin:0 0 0.75rem">Escolhe uma atleta para ver a página deste jogo tal como lhe aparece no portal: só os números dela, as colegas sem nome e a equipa em totais.</p>
+      <div class="scout-asathlete__list">
+        ${roster.map((p) => {
+          const n = played[p.id] || 0;
+          const off = !n && !acted.has(p.id);
+          return `<button type="button" class="scout-asathlete__pick${off ? ' is-off' : ''}" data-aa="${esc(p.id)}">
+            <span class="scout-asathlete__num">${esc(p.num || '–')}</span>
+            <span class="scout-asathlete__name">${esc(p.name)}</span>
+            <span class="muted">${off ? 'não jogou' : `${n} pts em campo`}</span>
+          </button>`;
+        }).join('')}
+      </div>`;
+    body.querySelectorAll('[data-aa]').forEach((b) => b.addEventListener('click', () => show(b.dataset.aa)));
+    body.querySelector('[data-aa]')?.focus();
+  };
+
+  const show = async (pid) => {
+    const p = roster.find((r) => String(r.id) === String(pid));
+    const name = p?.name || 'Atleta';
+    body.innerHTML = loadingHTML(`A abrir o jogo da ${name}…`);
+    let games = cache.get(pid);
+    if (!games) {
+      try {
+        const rows = await loadPlayerScoutGames(pid, inCurrentSeason(g.game_date) ? seasonStart() : null);
+        if (!rows.some((r) => r.id === g.id)) rows.push({ ...g, data: g.data });
+        games = rows
+          .sort((a, b) => String(b.game_date || '').localeCompare(String(a.game_date || '')))
+          .map((r) => asAthleteSees(r, pid));
+        cache.set(pid, games);
+      } catch (err) {
+        body.innerHTML = `${errorHTML(dbErrorMessage(err))}<button type="button" class="btn btn--ghost btn--sm" data-aa-back>‹ Outra atleta</button>`;
+        body.querySelector('[data-aa-back]').addEventListener('click', pick);
+        return;
+      }
+    }
+    if (!ov.isConnected) return;
+    const me = state.players.find((x) => x.id === pid) || { id: pid, name };
+    body.innerHTML = `
+      <div class="scout-asathlete__bar">
+        <span>O que <strong>${esc(name)}</strong> vê no portal</span>
+        <button type="button" class="btn btn--ghost btn--sm" data-aa-back>‹ Outra atleta</button>
+      </div>
+      <div class="scout-asathlete__page"></div>`;
+    body.querySelector('[data-aa-back]').addEventListener('click', pick);
+    renderAthleteGamePreview(body.querySelector('.scout-asathlete__page'), {
+      me, games, gameId: g.id, male, onClose: pick,
+    });
+  };
+
+  closeDlg = wireDialog(ov, { initialFocus: '.modal__close' });
+  pick();
+  return closeDlg;
 }
 
 // --- Blocos de estatística (secção, detalhe e ecrã de jogo) -----------------

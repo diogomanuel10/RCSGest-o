@@ -1425,7 +1425,9 @@ function courtCardHTML(key, datas, me) {
       ${cur.legend}
     </section>`;
 }
-function wireCourts(root) {
+// `wrap` corre o desenho com o género certo (a pré-visualização do treinador
+// desenha para uma equipa que pode não ser a do portal).
+function wireCourts(root, wrap = (fn) => fn()) {
   root.querySelectorAll('[data-court]').forEach((b) => b.addEventListener('click', () => {
     const key = b.dataset.court;
     const card = b.closest('[data-court-card]');
@@ -1433,10 +1435,10 @@ function wireCourts(root) {
     if (!card || !d) return;
     courtView.set(key, b.dataset.view);
     const tpl = document.createElement('template');
-    tpl.innerHTML = courtCardHTML(key, d.datas, d.me).trim();
+    tpl.innerHTML = wrap(() => courtCardHTML(key, d.datas, d.me)).trim();
     const fresh = tpl.content.firstElementChild;
     card.replaceWith(fresh);
-    wireCourts(fresh);
+    wireCourts(fresh, wrap);
     fresh.querySelector(`[data-view="${b.dataset.view}"]`)?.focus();
   }));
 }
@@ -1472,6 +1474,14 @@ const FUND_PARTS = {
 };
 const HEAD_WORD = { RECEPTION: 'boas', DEFENSE: 'boas', SETTING: 'bons', ATTACK: 'pontos', SERVICE: 'entraram', BLOCK: 'boas' };
 const capFirst = (x) => (x ? x.charAt(0).toUpperCase() + x.slice(1) : x);
+// "1 pontos", "1 boas", "1 erros" — as etiquetas estão no plural, e com UM
+// lia-se mal exatamente no número que mais aparece num jogo de formação.
+const ONE = {
+  perfeitas: 'perfeita', boas: 'boa', 'difíceis': 'difícil', erros: 'erro', perfeitos: 'perfeito',
+  bons: 'bom', pontos: 'ponto', defendidos: 'defendido', bloqueados: 'bloqueado', ases: 'ás',
+  entraram: 'entrou', amorteceram: 'amorteceu', toques: 'toque',
+};
+const nWord = (n, w) => (n === 1 && ONE[w] ? ONE[w] : w);
 
 function fundParts(c, k) {
   return (FUND_PARTS[k] || [])
@@ -1488,7 +1498,7 @@ function barHTML(parts, aria, cls = '') {
 }
 function keyHTML(parts) {
   return `<p class="gm-key">${parts.map((p) =>
-    `<span><span class="gm-sw gm-sw--${p.tone}" aria-hidden="true"></span><b>${p.n}</b> ${esc(p.label)}</span>`).join('')}</p>`;
+    `<span><span class="gm-sw gm-sw--${p.tone}" aria-hidden="true"></span><b>${p.n}</b> ${esc(nWord(p.n, p.label))}</span>`).join('')}</p>`;
 }
 
 function fundCardHTML(c, k, avg) {
@@ -1500,9 +1510,9 @@ function fundCardHTML(c, k, avg) {
   return `<section class="sb-card gm-fund">
       <div class="gm-fund__head">
         <strong>${esc(q.label)} <span class="gm-n">· ${qo.n}</span></strong>
-        <span class="gm-fund__good">${qo.good} ${esc(HEAD_WORD[k])} (${Math.round(qo.rate * 100)}%)</span>
+        <span class="gm-fund__good">${qo.good} ${esc(nWord(qo.good, HEAD_WORD[k]))} (${Math.round(qo.rate * 100)}%)</span>
       </div>
-      ${barHTML(parts, `${q.label}: ${parts.map((p) => `${p.n} ${p.label}`).join(', ')}`)}
+      ${barHTML(parts, `${q.label}: ${parts.map((p) => `${p.n} ${nWord(p.n, p.label)}`).join(', ')}`)}
       ${keyHTML(parts)}
       ${vs ? `<p class="gm-vs gm-vs--${vs.tone}">${esc(vs.arrow)}${esc(capFirst(vs.text))}</p>` : ''}
     </section>`;
@@ -1697,8 +1707,8 @@ function teamViewHTML(data) {
     const parts = fundParts(tc, q.k);
     return `<div class="gm-tf">
         <div class="gm-tf__head"><strong>${esc(q.label)}</strong><span class="gm-n">${qo.n} ações</span><span class="gm-tf__pct">${Math.round(qo.rate * 100)}%</span></div>
-        ${barHTML(parts, `${q.label} da equipa: ${parts.map((p) => `${p.n} ${p.label}`).join(', ')}`, 'gm-bar--thin')}
-        <p class="gm-tf__detail">${parts.map((p) => `${p.n} ${esc(p.label)}`).join(' · ')}</p>
+        ${barHTML(parts, `${q.label} da equipa: ${parts.map((p) => `${p.n} ${nWord(p.n, p.label)}`).join(', ')}`, 'gm-bar--thin')}
+        <p class="gm-tf__detail">${parts.map((p) => `${p.n} ${esc(nWord(p.n, p.label))}`).join(' · ')}</p>
       </div>`;
   }).filter(Boolean);
 
@@ -1826,6 +1836,65 @@ function gamePageHTML(g, me, games) {
       </div>
       <div class="gm-view${gameViewAnim ? ' gm-view--enter' : ''}">${body}</div>
     </div>`;
+}
+
+// --- "Ver como a atleta vê" (o treinador, no Scout) -----------------------------
+//
+// A MESMA página do jogo, desenhada para outra pessoa: o treinador abre-a num
+// diálogo para saber o que a atleta vai ler antes de falar com ela. Não há
+// uma segunda cópia do desenho — uma pré-visualização que se escreve à parte
+// diverge à primeira correção, e passa a mostrar uma coisa que ela não vê.
+//
+// As variáveis do módulo (vista, filtro, género) são as do portal: guardam-se
+// e repõem-se à volta de cada desenho, e o estado da pré-visualização vive
+// aqui dentro. `games` tem de vir já RECORTADO como o `my_scout_games` o
+// entrega (só ela no plantel, as ações das colegas sem dono) e do mais
+// recente para o mais antigo — é isso que garante que se vê o mesmo.
+export function renderAthleteGamePreview(box, { me, games, gameId, male = false, onClose }) {
+  let view = 'mine';
+  let filter = 'all';
+  let anim = false;
+  let slide = null;
+  const g = games.find((x) => x.id === gameId);
+  if (!g) { box.innerHTML = ''; return; }
+  const paint = () => {
+    const keep = [maleTeam, gameView, errFilter, gameViewAnim, gmSlideFrom];
+    maleTeam = male; gameView = view; errFilter = filter; gameViewAnim = anim; gmSlideFrom = slide;
+    try {
+      box.innerHTML = `<div class="portal portal--preview">${gamePageHTML(g, me, games)}</div>`;
+      view = gameView;
+    } finally {
+      [maleTeam, gameView, errFilter, gameViewAnim, gmSlideFrom] = keep;
+    }
+    if (slide != null) {
+      const seg = box.querySelector('.gm-seg');
+      const to = GAME_VIEWS.findIndex(([k]) => k === view);
+      requestAnimationFrame(() => requestAnimationFrame(() => seg?.style.setProperty('--i', to)));
+    }
+    anim = false;
+    slide = null;
+    box.querySelector('[data-close-game]')?.addEventListener('click', () => onClose?.());
+    box.querySelectorAll('[data-game-view]').forEach((b) => b.addEventListener('click', () => {
+      const v = b.dataset.gameView;
+      if (v === view) return;
+      slide = GAME_VIEWS.findIndex(([k]) => k === view);
+      view = v;
+      anim = true;
+      paint();
+      box.querySelector('.gm-seg')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }));
+    box.querySelectorAll('[data-err-filter]').forEach((b) => b.addEventListener('click', () => {
+      filter = b.dataset.errFilter;
+      paint();
+    }));
+    wireCourts(box, (fn) => {
+      const keep = maleTeam;
+      maleTeam = male;
+      try { return fn(); } finally { maleTeam = keep; }
+    });
+  };
+  anim = true;
+  paint();
 }
 
 // --- A época (B) ----------------------------------------------------------------

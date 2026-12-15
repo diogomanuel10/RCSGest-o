@@ -2038,6 +2038,20 @@ separador antes de navegar (usado pelos cartões do Painel).
     percentagens). É onde se vê se o que se treina à semana aparece ao
     sábado. Os mesmos gráficos do portal (`evoChart`), com mínimos por
     indicador; cada ponto diz contra quem foi, porque o adversário pesa.
+  - **"Ver como a atleta vê"** (botão no detalhe de um jogo TERMINADO,
+    `openAthleteView` em `views/scout.js`): o treinador escolhe uma atleta do
+    plantel do jogo e vê a página que ela tem no portal, para saber o que ela
+    leu antes da conversa de terça. **É a MESMA função de desenho**
+    (`renderAthleteGamePreview` em `portal.js`, que guarda e repõe as
+    variáveis do módulo à volta de cada desenho): uma pré-visualização escrita
+    à parte divergia à primeira correção e passava a mostrar uma coisa que ela
+    não vê. Os dados vão recortados como o `my_scout_games` os entrega
+    (`asAthleteSees`: só ela no plantel, as ações das colegas sem dono) e são
+    os jogos DELA pelo plantel copiado (`loadPlayerScoutGames`), da época do
+    jogo — com que se compara o "mais do que costumas" é o mesmo que ela vê.
+    O género vem da equipa do jogo. As etiquetas das barras passaram a dizer
+    "1 ponto", "1 boa", "1 erro" (`nWord`): no plural, com UM, liam-se mal
+    exatamente no número mais comum.
   - **Jogadoras em destaque** (`gameStandouts` em `scout-insights.js`, no topo
     do detalhe de um jogo TERMINADO): até 3 cartões, cada jogadora pelo que
     fez de melhor. Não há MVP de propósito: pôr posições diferentes numa

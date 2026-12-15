@@ -1229,7 +1229,7 @@ export async function loadScouts() {
 // pede pode ler; os outros papéis recebem a lista vazia.
 export async function loadPlayerScoutGames(playerId, since) {
   let q = supabase.from('game_scouts')
-    .select('id, team_id, opponent, game_date, status, data')
+    .select('id, team_id, opponent, game_date, competition, status, data')
     .eq('status', 'terminado')
     .filter('data->roster', 'cs', JSON.stringify([{ id: playerId }]))
     .order('game_date', { ascending: true });
