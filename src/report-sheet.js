@@ -27,7 +27,11 @@ export const fmtDate = (d) =>
 //   title    — título do documento (e da aba)
 //   subtitle — linha de contexto por baixo do nome do clube
 //   body     — HTML do corpo (usar as classes documentadas abaixo)
-export function openSheet({ title, subtitle, body }) {
+// `win`: uma janela já aberta por quem chamou. Quem tem de ir buscar dados
+// antes de desenhar (a ficha do atleta vai buscar o Scout) abre a janela no
+// próprio toque e só depois espera pela rede — aberta depois de um `await`, o
+// Safari do iPhone trata-a como pop-up e bloqueia-a.
+export function openSheet({ title, subtitle, body, win: preOpened = null }) {
   const b = branding();
   // A janela arranca em `about:blank`: um caminho relativo do emblema não
   // resolveria lá. Data URLs passam intactas.
@@ -35,7 +39,8 @@ export function openSheet({ title, subtitle, body }) {
   const primary = cssColor(b.brand_primary);
   const accent = cssColor(b.brand_accent, '#ffc107');
 
-  const win = window.open('', '_blank');
+  const win = preOpened && !preOpened.closed ? preOpened : window.open('', '_blank');
+  if (preOpened && win === preOpened) win.document.open();
   if (!win) {
     throw new Error('O browser bloqueou a janela de impressão. Autoriza as janelas para este site.');
   }

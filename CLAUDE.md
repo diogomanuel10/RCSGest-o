@@ -3121,6 +3121,16 @@ separador antes de navegar (usado pelos cartões do Painel).
   do `players-qr.js` (janela nova, autónoma, com botão de imprimir). Servem
   para o que a app não consegue: entregar a ficha ao encarregado de educação,
   afixar o resumo do jogo no balneário, anexar um documento a um email.
+  - **A ficha do atleta leva o Scout desta época** (`scoutBlock`,
+    `loadPlayerScoutGames`), só a quem lê o Scout na app: jogos, pontos em
+    campo, erros por jogo e, por fundamento, as bem feitas e os primeiros
+    jogos contra os últimos. **Contra ela própria, nunca contra as colegas** —
+    a folha vai parar às mesmas mãos que o portal. Procura os jogos pelo
+    PLANTEL do jogo e não pela equipa atual (quem subiu a meio da época jogou
+    noutra). Como vai à rede antes de desenhar, a janela abre-se no próprio
+    toque (`openSheet({ win })`): aberta depois de um `await`, o Safari do
+    iPhone bloqueia-a como pop-up. Se o Scout falhar, a ficha sai sem ele e
+    di-lo.
   - **A folha respeita as permissões de quem a gera**: sem `canAccess('medico')`
     ou `canAccess('fisica')` as secções nem são construídas. Imprimir não pode
     ser uma porta lateral para dados reservados.

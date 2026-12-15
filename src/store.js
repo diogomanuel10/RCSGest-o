@@ -1222,6 +1222,23 @@ export async function loadScouts() {
   return state.scouts;
 }
 
+// Os jogos TERMINADOS desta época em que a atleta estava no plantel do jogo
+// (`data.roster`), com as ações — para a ficha de fim de época. Procura-se
+// no servidor pelo plantel, e não pela equipa atual: quem subiu de escalão a
+// meio da época jogou noutra. O RLS (`gsc_read`) decide de que equipas quem
+// pede pode ler; os outros papéis recebem a lista vazia.
+export async function loadPlayerScoutGames(playerId, since) {
+  let q = supabase.from('game_scouts')
+    .select('id, team_id, opponent, game_date, status, data')
+    .eq('status', 'terminado')
+    .filter('data->roster', 'cs', JSON.stringify([{ id: playerId }]))
+    .order('game_date', { ascending: true });
+  if (since) q = q.gte('game_date', since);
+  const { data, error } = await q;
+  if (error) throw error;
+  return data || [];
+}
+
 // As ações de um jogo (ou de vários, para os totais da época).
 export async function loadScoutData(ids) {
   const list = Array.isArray(ids) ? ids : [ids];

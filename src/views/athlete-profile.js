@@ -197,10 +197,15 @@ export function renderAthleteProfilePage(container, playerId, { onEdit, onBack }
   // Ficha imprimível: só inclui as secções que quem a gera já podia ver na
   // app. O módulo é um chunk à parte, carregado a pedido.
   container.querySelector('[data-ap-report]')?.addEventListener('click', async () => {
+    // A janela abre-se AQUI, no toque: a ficha vai à rede buscar o Scout, e
+    // aberta depois disso o Safari do iPhone bloqueava-a como pop-up.
+    const win = window.open('', '_blank');
+    if (win) win.document.write('<p style="font-family:system-ui,sans-serif;padding:2rem">A preparar a ficha…</p>');
     try {
       const { openAthleteReport } = await import('../athlete-report.js');
-      openAthleteReport(playerId);
+      await openAthleteReport(playerId, { win });
     } catch (err) {
+      try { win?.close(); } catch { /* já fechada */ }
       toastError(err.message || 'Não foi possível gerar a ficha.');
     }
   });
