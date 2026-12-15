@@ -29,7 +29,10 @@ import {
   episodeReturnDays,
   eventDateTime,
   sport,
+  seasonStart,
 } from './compute.js';
+import { loadPlayerScoutGames } from './store.js';
+import { counts, qualityOf, QUALITY, usedCols, pointsPlayed, playerStats } from './scout-engine.js';
 import { canAccess, canEdit } from './permissions.js';
 import {
   ATTENDANCE_LABEL,
@@ -45,15 +48,29 @@ import { esc, euros } from './ui.js';
 
 const ATT_TAG = { presente: 'ok', atraso: 'warn', justificado: 'info', falta: 'danger' };
 
-export function openAthleteReport(playerId) {
+// `win`: a janela já aberta no toque (ver `openSheet`) — aqui vai-se à rede
+// buscar o Scout antes de desenhar.
+export async function openAthleteReport(playerId, { win = null } = {}) {
   const player = state.players.find((p) => p.id === playerId);
   if (!player) throw new Error('Atleta não encontrado.');
 
   const team = teamById(player.team_id);
+  // O Scout só entra para quem o lê na app (o RLS diria o mesmo, com uma
+  // lista vazia). Se a rede falhar, a ficha sai sem ele e di-lo — sem ficha
+  // nenhuma era pior.
+  let scout = '';
+  if (canAccess('scout') && state.scoutsReady !== false) {
+    try {
+      scout = scoutBlock(player, await loadPlayerScoutGames(player.id, seasonStart()));
+    } catch {
+      scout = section('No jogo (Scout)', empty('Não foi possível carregar os jogos com scout. Tenta gerar a ficha outra vez.'));
+    }
+  }
   const blocks = [
     identificacao(player, team),
     comparencia(player),
     participacao(player),
+    scout,
     canAccess('fisica') ? fisico(player) : '',
     canAccess('medico') ? clinico(player) : '',
     canAccess('quotas') ? quotasBlock(player) : '',
@@ -61,6 +78,7 @@ export function openAthleteReport(playerId) {
   ].filter(Boolean);
 
   openSheet({
+    win,
     title: player.name,
     subtitle: [
       team ? teamName(team) : 'Sem equipa',
@@ -171,6 +189,75 @@ function participacao(player) {
       ${stat(share.jogos, 'jogos considerados')}
     </div>
   `, `Só entram jogos com participação registada — um jogo por preencher não conta como zero.`);
+}
+
+// --- No jogo (Scout) ------------------------------------------------------
+//
+// O que a atleta fez nos jogos desta época, para a reunião com a família.
+// Tudo contra ELA PRÓPRIA — o início da época contra os últimos jogos —, e
+// nunca contra as colegas: é a regra do portal, e esta folha vai parar às
+// mesmas mãos. "Bem feitas" é a régua única do `QUALITY`.
+const SCOUT_SIDE_MIN = 5; // ações de cada lado para o "início / agora" contar
+
+function scoutBlock(player, rows) {
+  const games = rows.map((r) => r.data).filter((d) => d && Array.isArray(d.events));
+  const mine = games.filter((d) => {
+    const c = counts([d])[player.id];
+    return (c && Object.keys(c).length) || pointsPlayed(d)[player.id];
+  });
+  if (!mine.length) {
+    return section('No jogo (Scout)', empty('Sem jogos com scout em que tenha jogado nesta época.'));
+  }
+  const c = counts(mine)[player.id] || {};
+  const played = mine.reduce((a, d) => a + (pointsPlayed(d)[player.id] || 0), 0);
+  const nActs = Object.values(c).reduce((a, b) => a + b, 0);
+  const errs = playerStats(c).errs;
+  const used = usedCols(mine);
+
+  // Início e agora: os primeiros e os últimos jogos (até 3 de cada lado).
+  const k = mine.length >= 4 ? Math.min(3, Math.floor(mine.length / 2)) : 0;
+  const cb = k ? counts(mine.slice(0, k))[player.id] || {} : null;
+  const cn = k ? counts(mine.slice(-k))[player.id] || {} : null;
+  const pct = (o) => (o && o.n >= SCOUT_SIDE_MIN ? `${Math.round(o.rate * 100)}%` : '—');
+
+  const linhas = QUALITY.filter((q) => used.has(q.k)).map((q) => {
+    const o = qualityOf(c, q.k);
+    if (!o.n) return '';
+    const e = c[`${q.k}.ERROR`] || 0;
+    const a = k ? qualityOf(cb, q.k) : null;
+    const b = k ? qualityOf(cn, q.k) : null;
+    const d = a && b && a.n >= SCOUT_SIDE_MIN && b.n >= SCOUT_SIDE_MIN ? Math.round((b.rate - a.rate) * 100) : null;
+    return `<tr>
+      <td>${esc(q.label)}</td>
+      <td class="rp-num">${o.n}</td>
+      <td class="rp-num">${o.good} (${Math.round(o.rate * 100)}%)</td>
+      ${k ? `<td class="rp-num">${pct(a)}</td><td class="rp-num">${pct(b)}</td>
+      <td>${d == null ? '' : Math.abs(d) < 5 ? tag('igual', '') : d > 0 ? tag(`+${d} pontos`, 'ok') : tag(`${d} pontos`, 'warn')}</td>` : ''}
+      <td class="rp-num">${e}</td>
+    </tr>`;
+  }).join('');
+
+  const errNow = k ? playerStats(cn).errs / k : null;
+  const errBefore = k ? playerStats(cb).errs / k : null;
+  const f1 = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+
+  return section('No jogo (Scout)', `
+    <div class="rp-stats">
+      ${stat(mine.length, `jogo${mine.length === 1 ? '' : 's'} com scout`)}
+      ${stat(played, 'pontos em campo')}
+      ${stat(nActs, 'ações marcadas')}
+      ${stat(f1(errs / mine.length), 'erros por jogo')}
+    </div>
+    <table class="rp-table" style="margin-top:3mm">
+      <thead><tr>
+        <th>Fundamento</th><th class="rp-num">Ações</th><th class="rp-num">Bem feitas</th>
+        ${k ? `<th class="rp-num">Primeiros ${k}</th><th class="rp-num">Últimos ${k}</th><th>Evolução</th>` : ''}
+        <th class="rp-num">Erros</th>
+      </tr></thead>
+      <tbody>${linhas}</tbody>
+    </table>
+    ${k ? `<p class="rp-note">Erros por jogo: ${f1(errBefore)} nos primeiros ${k} jogos, ${f1(errNow)} nos últimos ${k}.</p>` : ''}
+  `, `Comparado só com a própria atleta, nunca com as colegas. "Bem feitas": receção, defesa e passe # ou +; ataque que deu ponto; serviço que entrou; bloco que deu ponto ou amorteceu. Com menos de ${SCOUT_SIDE_MIN} ações de um lado a evolução fica em branco.`);
 }
 
 // --- Preparação física ----------------------------------------------------

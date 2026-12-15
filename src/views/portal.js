@@ -14,6 +14,7 @@ import {
   state, respondToEvent, respondToAppointment, saveTacticalAnswer, dbErrorMessage,
   createEquipmentRequests, deleteRow, articlePhotoUrl,
   savePlayerPhoto, saveMyPlayerData, uploadPlayerDocument, loadMyScoutGames,
+  loadMySelfReviews, submitSelfReview,
 } from '../store.js';
 import {
   setsWon, partials, teamSummary, playerRows, pointsPlayed, usedCols, counts, QUALITY, qualityOf,
@@ -52,6 +53,7 @@ import {
   myUpcomingAppointments,
   myRehabPlan,
   inCurrentSeason,
+  openSelfReviewGame,
 } from '../compute.js';
 import {
   EVENT_TYPE_LABEL,
@@ -240,6 +242,7 @@ export function renderPortal(container) {
   const hoje = () => `
     ${dadosHTML(me)}
     <div id="portal-push" hidden></div>
+    ${selfReviewHTML(me)}
     ${weekHTML(me)}
     ${lastGameCardHTML(me)}
     ${nextUpHTML(next, me)}
@@ -1425,7 +1428,9 @@ function courtCardHTML(key, datas, me) {
       ${cur.legend}
     </section>`;
 }
-function wireCourts(root) {
+// `wrap` corre o desenho com o género certo (a pré-visualização do treinador
+// desenha para uma equipa que pode não ser a do portal).
+function wireCourts(root, wrap = (fn) => fn()) {
   root.querySelectorAll('[data-court]').forEach((b) => b.addEventListener('click', () => {
     const key = b.dataset.court;
     const card = b.closest('[data-court-card]');
@@ -1433,10 +1438,10 @@ function wireCourts(root) {
     if (!card || !d) return;
     courtView.set(key, b.dataset.view);
     const tpl = document.createElement('template');
-    tpl.innerHTML = courtCardHTML(key, d.datas, d.me).trim();
+    tpl.innerHTML = wrap(() => courtCardHTML(key, d.datas, d.me)).trim();
     const fresh = tpl.content.firstElementChild;
     card.replaceWith(fresh);
-    wireCourts(fresh);
+    wireCourts(fresh, wrap);
     fresh.querySelector(`[data-view="${b.dataset.view}"]`)?.focus();
   }));
 }
@@ -1472,6 +1477,14 @@ const FUND_PARTS = {
 };
 const HEAD_WORD = { RECEPTION: 'boas', DEFENSE: 'boas', SETTING: 'bons', ATTACK: 'pontos', SERVICE: 'entraram', BLOCK: 'boas' };
 const capFirst = (x) => (x ? x.charAt(0).toUpperCase() + x.slice(1) : x);
+// "1 pontos", "1 boas", "1 erros" — as etiquetas estão no plural, e com UM
+// lia-se mal exatamente no número que mais aparece num jogo de formação.
+const ONE = {
+  perfeitas: 'perfeita', boas: 'boa', 'difíceis': 'difícil', erros: 'erro', perfeitos: 'perfeito',
+  bons: 'bom', pontos: 'ponto', defendidos: 'defendido', bloqueados: 'bloqueado', ases: 'ás',
+  entraram: 'entrou', amorteceram: 'amorteceu', toques: 'toque',
+};
+const nWord = (n, w) => (n === 1 && ONE[w] ? ONE[w] : w);
 
 function fundParts(c, k) {
   return (FUND_PARTS[k] || [])
@@ -1488,7 +1501,7 @@ function barHTML(parts, aria, cls = '') {
 }
 function keyHTML(parts) {
   return `<p class="gm-key">${parts.map((p) =>
-    `<span><span class="gm-sw gm-sw--${p.tone}" aria-hidden="true"></span><b>${p.n}</b> ${esc(p.label)}</span>`).join('')}</p>`;
+    `<span><span class="gm-sw gm-sw--${p.tone}" aria-hidden="true"></span><b>${p.n}</b> ${esc(nWord(p.n, p.label))}</span>`).join('')}</p>`;
 }
 
 function fundCardHTML(c, k, avg) {
@@ -1500,9 +1513,9 @@ function fundCardHTML(c, k, avg) {
   return `<section class="sb-card gm-fund">
       <div class="gm-fund__head">
         <strong>${esc(q.label)} <span class="gm-n">· ${qo.n}</span></strong>
-        <span class="gm-fund__good">${qo.good} ${esc(HEAD_WORD[k])} (${Math.round(qo.rate * 100)}%)</span>
+        <span class="gm-fund__good">${qo.good} ${esc(nWord(qo.good, HEAD_WORD[k]))} (${Math.round(qo.rate * 100)}%)</span>
       </div>
-      ${barHTML(parts, `${q.label}: ${parts.map((p) => `${p.n} ${p.label}`).join(', ')}`)}
+      ${barHTML(parts, `${q.label}: ${parts.map((p) => `${p.n} ${nWord(p.n, p.label)}`).join(', ')}`)}
       ${keyHTML(parts)}
       ${vs ? `<p class="gm-vs gm-vs--${vs.tone}">${esc(vs.arrow)}${esc(capFirst(vs.text))}</p>` : ''}
     </section>`;
@@ -1697,8 +1710,8 @@ function teamViewHTML(data) {
     const parts = fundParts(tc, q.k);
     return `<div class="gm-tf">
         <div class="gm-tf__head"><strong>${esc(q.label)}</strong><span class="gm-n">${qo.n} ações</span><span class="gm-tf__pct">${Math.round(qo.rate * 100)}%</span></div>
-        ${barHTML(parts, `${q.label} da equipa: ${parts.map((p) => `${p.n} ${p.label}`).join(', ')}`, 'gm-bar--thin')}
-        <p class="gm-tf__detail">${parts.map((p) => `${p.n} ${esc(p.label)}`).join(' · ')}</p>
+        ${barHTML(parts, `${q.label} da equipa: ${parts.map((p) => `${p.n} ${nWord(p.n, p.label)}`).join(', ')}`, 'gm-bar--thin')}
+        <p class="gm-tf__detail">${parts.map((p) => `${p.n} ${esc(nWord(p.n, p.label))}`).join(' · ')}</p>
       </div>`;
   }).filter(Boolean);
 
@@ -1826,6 +1839,65 @@ function gamePageHTML(g, me, games) {
       </div>
       <div class="gm-view${gameViewAnim ? ' gm-view--enter' : ''}">${body}</div>
     </div>`;
+}
+
+// --- "Ver como a atleta vê" (o treinador, no Scout) -----------------------------
+//
+// A MESMA página do jogo, desenhada para outra pessoa: o treinador abre-a num
+// diálogo para saber o que a atleta vai ler antes de falar com ela. Não há
+// uma segunda cópia do desenho — uma pré-visualização que se escreve à parte
+// diverge à primeira correção, e passa a mostrar uma coisa que ela não vê.
+//
+// As variáveis do módulo (vista, filtro, género) são as do portal: guardam-se
+// e repõem-se à volta de cada desenho, e o estado da pré-visualização vive
+// aqui dentro. `games` tem de vir já RECORTADO como o `my_scout_games` o
+// entrega (só ela no plantel, as ações das colegas sem dono) e do mais
+// recente para o mais antigo — é isso que garante que se vê o mesmo.
+export function renderAthleteGamePreview(box, { me, games, gameId, male = false, onClose }) {
+  let view = 'mine';
+  let filter = 'all';
+  let anim = false;
+  let slide = null;
+  const g = games.find((x) => x.id === gameId);
+  if (!g) { box.innerHTML = ''; return; }
+  const paint = () => {
+    const keep = [maleTeam, gameView, errFilter, gameViewAnim, gmSlideFrom];
+    maleTeam = male; gameView = view; errFilter = filter; gameViewAnim = anim; gmSlideFrom = slide;
+    try {
+      box.innerHTML = `<div class="portal portal--preview">${gamePageHTML(g, me, games)}</div>`;
+      view = gameView;
+    } finally {
+      [maleTeam, gameView, errFilter, gameViewAnim, gmSlideFrom] = keep;
+    }
+    if (slide != null) {
+      const seg = box.querySelector('.gm-seg');
+      const to = GAME_VIEWS.findIndex(([k]) => k === view);
+      requestAnimationFrame(() => requestAnimationFrame(() => seg?.style.setProperty('--i', to)));
+    }
+    anim = false;
+    slide = null;
+    box.querySelector('[data-close-game]')?.addEventListener('click', () => onClose?.());
+    box.querySelectorAll('[data-game-view]').forEach((b) => b.addEventListener('click', () => {
+      const v = b.dataset.gameView;
+      if (v === view) return;
+      slide = GAME_VIEWS.findIndex(([k]) => k === view);
+      view = v;
+      anim = true;
+      paint();
+      box.querySelector('.gm-seg')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }));
+    box.querySelectorAll('[data-err-filter]').forEach((b) => b.addEventListener('click', () => {
+      filter = b.dataset.errFilter;
+      paint();
+    }));
+    wireCourts(box, (fn) => {
+      const keep = maleTeam;
+      maleTeam = male;
+      try { return fn(); } finally { maleTeam = keep; }
+    });
+  };
+  anim = true;
+  paint();
 }
 
 // --- A época (B) ----------------------------------------------------------------
@@ -2096,6 +2168,133 @@ function recentTeamGame(me) {
   return state.events.some((e) => e.type === 'jogo' && e.team_id === me.team_id
     && eventDateTime(e) < now && daysSince(e.date) <= LAST_GAME_DAYS);
 }
+// --- Autoavaliação pós-jogo ------------------------------------------------------
+//
+// Nas 12 horas a seguir a um jogo, o «Hoje» abre com quatro perguntas — a
+// cara, o que correu melhor, o que quer melhorar e, se quiser, uma frase ao
+// treinador. São toques e não texto: a meio do caminho para casa ninguém
+// escreve um parágrafo, e uma pergunta que pede esforço fica sem resposta.
+// Respondido, o cartão encolhe para a confirmação com "Mudar" (é dela até a
+// janela fechar) e desaparece sozinho quando fecha. A janela e quem responde
+// são do servidor (`supabase/autoavaliacao.sql`); `openSelfReviewGame` só
+// evita desenhar um cartão que já não aceita resposta.
+const FACES = [
+  [1, '😣', 'Muito mal'], [2, '🙁', 'Mal'], [3, '😐', 'Assim-assim'], [4, '🙂', 'Bem'], [5, '😄', 'Muito bem'],
+];
+let srDraft = null;     // { eventId, feeling, best, improve, note } — sobrevive aos re-desenhos
+let srEditing = null;   // o jogo cuja resposta se está a mudar
+let srSending = false;
+const fundLabel = (k) => QUALITY.find((q) => q.k === k)?.label || '';
+function selfReviewHTML(me) {
+  if (state.selfReviewsReady === false) return '';
+  const open = openSelfReviewGame(me);
+  if (!open) return '';
+  if (state.mySelfReviews === null) { loadMySelfReviews(); return ''; }
+  const { ev, closes } = open;
+  const mine = state.mySelfReviews.find((r) => r.event_id === ev.id);
+  const today = closes.toDateString() === new Date().toDateString();
+  const until = `${today ? 'até às' : 'até amanhã às'} ${closes.toTimeString().slice(0, 5)}`;
+  const vs = `vs ${ev.opponent || 'Adversário'}`;
+
+  if (mine && srEditing !== ev.id) {
+    const face = FACES.find(([n]) => n === mine.feeling);
+    return `
+    <section class="card sr-card sr-card--done" aria-label="Autoavaliação do jogo ${esc(vs)}">
+      <span class="sr-face-big" aria-hidden="true">${face ? face[1] : ''}</span>
+      <div class="sr-done__txt">
+        <strong>Enviado ao treinador</strong>
+        <span>${esc([face?.[2], mine.best && `melhor: ${fundLabel(mine.best).toLowerCase()}`, mine.improve && `a melhorar: ${fundLabel(mine.improve).toLowerCase()}`].filter(Boolean).join(' · '))}</span>
+        ${mine.note ? `<span class="sr-done__note">“${esc(mine.note)}”</span>` : ''}
+      </div>
+      <button type="button" class="btn btn--ghost btn--sm" data-sr-edit="${esc(ev.id)}">Mudar</button>
+    </section>`;
+  }
+
+  if (!srDraft || srDraft.eventId !== ev.id) {
+    srDraft = mine
+      ? { eventId: ev.id, feeling: mine.feeling, best: mine.best, improve: mine.improve, note: mine.note || '' }
+      : { eventId: ev.id, feeling: null, best: null, improve: null, note: '' };
+  }
+  const d = srDraft;
+  const chips = (field) => QUALITY.map((q) => `<button type="button" class="pt-chip" data-sr-${field}="${q.k}" aria-pressed="${d[field] === q.k}">${esc(q.label)}</button>`).join('');
+  return `
+    <section class="card sr-card" data-sr="${esc(ev.id)}" aria-labelledby="sr-title">
+      <span class="sr-kicker">Depois do jogo · ${esc(until)}</span>
+      <h2 class="sr-title" id="sr-title">Como correu o jogo ${esc(vs)}?</h2>
+      <p class="sr-sub">Quatro toques. O treinador lê antes do próximo treino.</p>
+      <fieldset class="sr-q">
+        <legend>Como te sentiste?</legend>
+        <div class="sr-faces">${FACES.map(([n, e, l]) => `<button type="button" class="sr-face" data-sr-feeling="${n}" aria-pressed="${d.feeling === n}" aria-label="${esc(l)}" title="${esc(l)}"><span aria-hidden="true">${e}</span></button>`).join('')}</div>
+        <span class="sr-face-label" data-sr-face-label>${esc(FACES.find(([n]) => n === d.feeling)?.[2] || '')}</span>
+      </fieldset>
+      <fieldset class="sr-q">
+        <legend>O que correu melhor?</legend>
+        <div class="sr-chips">${chips('best')}</div>
+      </fieldset>
+      <fieldset class="sr-q">
+        <legend>O que queres melhorar?</legend>
+        <div class="sr-chips">${chips('improve')}</div>
+      </fieldset>
+      <label class="sr-q sr-note">
+        <span class="sr-legend">Queres dizer alguma coisa ao treinador? <span class="muted">(opcional)</span></span>
+        <input type="text" class="input" maxlength="280" data-sr-note value="${esc(d.note || '')}" placeholder="Ex.: o ombro esteve a doer no 3.º set">
+      </label>
+      <div class="sr-actions">
+        ${mine ? '<button type="button" class="btn btn--ghost btn--sm" data-sr-cancel>Cancelar</button>' : ''}
+        <button type="button" class="pt-btn pt-btn--brand" data-sr-send ${d.feeling ? '' : 'disabled'}>${srSending ? 'A enviar…' : 'Enviar ao treinador'}</button>
+      </div>
+    </section>`;
+}
+function wireSelfReview(container) {
+  const card = container.querySelector('[data-sr]');
+  container.querySelector('[data-sr-edit]')?.addEventListener('click', (e) => {
+    srEditing = e.currentTarget.dataset.srEdit;
+    srDraft = null;
+    renderPortal(container);
+  });
+  if (!card || !srDraft) return;
+  // Os toques mudam o rascunho e o próprio botão, sem re-desenhar o portal:
+  // re-desenhar repunha a entrada em escada de tudo por um toque numa cara.
+  const pick = (attr, field, parse = (x) => x) => card.querySelectorAll(`[${attr}]`).forEach((b) =>
+    b.addEventListener('click', () => {
+      const v = parse(b.getAttribute(attr));
+      srDraft[field] = srDraft[field] === v && field !== 'feeling' ? null : v;
+      card.querySelectorAll(`[${attr}]`).forEach((x) => x.setAttribute('aria-pressed', String(parse(x.getAttribute(attr)) === srDraft[field])));
+      if (field === 'feeling') {
+        card.querySelector('[data-sr-face-label]').textContent = FACES.find(([n]) => n === v)?.[2] || '';
+        card.querySelector('[data-sr-send]').disabled = false;
+      }
+    }));
+  pick('data-sr-feeling', 'feeling', Number);
+  pick('data-sr-best', 'best');
+  pick('data-sr-improve', 'improve');
+  card.querySelector('[data-sr-note]')?.addEventListener('input', (e) => { srDraft.note = e.target.value; });
+  card.querySelector('[data-sr-cancel]')?.addEventListener('click', () => {
+    srEditing = null;
+    srDraft = null;
+    renderPortal(container);
+  });
+  card.querySelector('[data-sr-send]')?.addEventListener('click', async (e) => {
+    if (srSending || !srDraft.feeling) return;
+    srSending = true;
+    e.currentTarget.disabled = true;
+    e.currentTarget.textContent = 'A enviar…';
+    const d = srDraft;
+    try {
+      srEditing = null;
+      await submitSelfReview(d.eventId, { feeling: d.feeling, best: d.best, improve: d.improve, note: d.note?.trim() || null });
+      srDraft = null;
+      toastOk('Obrigado! O treinador já pode ler.');
+    } catch (err) {
+      srEditing = d.eventId;
+      toastError(dbErrorMessage(err));
+    } finally {
+      srSending = false;
+      renderPortal(container);
+    }
+  });
+}
+
 function lastGameCardHTML(me) {
   if (state.myScoutGames === null) {
     if (recentTeamGame(me)) loadMyScoutGames();
@@ -2637,6 +2836,7 @@ function wire(container, me, team, { animate = false } = {}) {
     portalTab = 'jogos';
     openGame(e.currentTarget.dataset.openLast);
   });
+  wireSelfReview(container);
   container.querySelector('[data-close-game]')?.addEventListener('click', () => {
     openGameId = null;
     enterAnim = true;

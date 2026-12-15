@@ -685,6 +685,37 @@ export function eventDateTime(ev) {
   return new Date(`${ev.date}T${time}`);
 }
 
+// --- Autoavaliação pós-jogo -----------------------------------------------------
+// A janela é a mesma do servidor (`self_review_opens` em autoavaliacao.sql):
+// abre quando o jogo acaba (hora de fim; sem ela, duas horas depois do
+// início; sem hora nenhuma, às 20h) e fecha 12 horas depois. O servidor é
+// quem decide; isto só evita desenhar um cartão que já não aceita resposta.
+export const SELF_REVIEW_HOURS = 12;
+export function selfReviewWindow(ev) {
+  const hm = (t) => (t && /^\d{2}:\d{2}/.test(t) ? t.slice(0, 5) : null);
+  let opens;
+  if (hm(ev.end_time)) opens = new Date(`${ev.date}T${hm(ev.end_time)}:00`);
+  else if (hm(ev.time)) opens = new Date(new Date(`${ev.date}T${hm(ev.time)}:00`).getTime() + 2 * 3600 * 1000);
+  else opens = new Date(`${ev.date}T20:00:00`);
+  return { opens, closes: new Date(opens.getTime() + SELF_REVIEW_HOURS * 3600 * 1000) };
+}
+// Responde quem foi convocada; sem convocatória, o plantel da equipa.
+export function selfReviewEligible(player, ev) {
+  if (!player || ev.type !== 'jogo' || !ev.team_id || ev.team_id !== player.team_id) return false;
+  const squad = (state.squads || []).find((s) => s.event_id === ev.id);
+  if (!squad) return true;
+  const rows = (state.squadPlayers || []).filter((sp) => sp.squad_id === squad.id);
+  return !rows.length || rows.some((sp) => sp.player_id === player.id);
+}
+// O jogo cuja autoavaliação está aberta agora para esta atleta (o mais recente).
+export function openSelfReviewGame(player, now = new Date()) {
+  return (state.events || [])
+    .filter((ev) => ev.type === 'jogo' && selfReviewEligible(player, ev))
+    .map((ev) => ({ ev, ...selfReviewWindow(ev) }))
+    .filter((x) => x.opens <= now && now <= x.closes)
+    .sort((a, b) => b.opens - a.opens)[0] || null;
+}
+
 // Intervalo horário legível de um evento: "19:00–20:30", "19:00" ou "".
 export function eventTimeRange(ev) {
   const s = ev.time ? ev.time.slice(0, 5) : '';

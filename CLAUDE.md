@@ -482,6 +482,7 @@ supabase/resultados.sql        Resultado dos jogos (final + parciais) e pontos j
 supabase/tatica.sql            Decisão Tática: cenários de leitura de jogo + respostas
 supabase/scout.sql             Scout ao vivo: uma linha por jogo, ações em jsonb (RLS por equipa)
 supabase/inicio-epoca.sql      Dia em que a época começa (settings.season_start)
+supabase/autoavaliacao.sql     Autoavaliação pós-jogo da atleta (12h depois do jogo) + aviso por pg_cron
 supabase/exercicios.sql        Biblioteca de exercícios (tabela + ligação ao plano de treino)
 supabase/plano-links.sql       Ligações (URL) no plano de treino, nos blocos e na biblioteca
 supabase/painel-avisos.sql     Limiares do clube + avisos escolhidos por utilizador
@@ -2038,6 +2039,20 @@ separador antes de navegar (usado pelos cartões do Painel).
     percentagens). É onde se vê se o que se treina à semana aparece ao
     sábado. Os mesmos gráficos do portal (`evoChart`), com mínimos por
     indicador; cada ponto diz contra quem foi, porque o adversário pesa.
+  - **"Ver como a atleta vê"** (botão no detalhe de um jogo TERMINADO,
+    `openAthleteView` em `views/scout.js`): o treinador escolhe uma atleta do
+    plantel do jogo e vê a página que ela tem no portal, para saber o que ela
+    leu antes da conversa de terça. **É a MESMA função de desenho**
+    (`renderAthleteGamePreview` em `portal.js`, que guarda e repõe as
+    variáveis do módulo à volta de cada desenho): uma pré-visualização escrita
+    à parte divergia à primeira correção e passava a mostrar uma coisa que ela
+    não vê. Os dados vão recortados como o `my_scout_games` os entrega
+    (`asAthleteSees`: só ela no plantel, as ações das colegas sem dono) e são
+    os jogos DELA pelo plantel copiado (`loadPlayerScoutGames`), da época do
+    jogo — com que se compara o "mais do que costumas" é o mesmo que ela vê.
+    O género vem da equipa do jogo. As etiquetas das barras passaram a dizer
+    "1 ponto", "1 boa", "1 erro" (`nWord`): no plural, com UM, liam-se mal
+    exatamente no número mais comum.
   - **Jogadoras em destaque** (`gameStandouts` em `scout-insights.js`, no topo
     do detalhe de um jogo TERMINADO): até 3 cartões, cada jogadora pelo que
     fez de melhor. Não há MVP de propósito: pôr posições diferentes numa
@@ -2196,6 +2211,16 @@ separador antes de navegar (usado pelos cartões do Painel).
       diz em quantas ações assenta; os erros sem tipo contam-se à parte.
     - O Excel leva as colunas "Zona" e "Tipo de erro" na folha das Ações,
       vazias quando não se marcaram.
+  - **Por equipa** (`renderClubOverview` em `views/scout.js`, terceiro modo
+    do seletor, só a quem tem duas equipas ou mais): com dez escalões, a
+    pergunta do coordenador é "que equipas fazem scout, e o que diz o scout de
+    cada uma?". Uma linha por equipa nesta época: jogos com scout de quantos o
+    calendário diz que já se jogaram (e quantos ficaram SEM), balanço, último
+    scout, side-out, break-point, receção boa e pontos oferecidos. A tabela
+    aparece logo e os números chegam à medida que as ações carregam (a cache
+    dos totais). **Não se pintam as equipas umas contra as outras**: 45% de
+    side-out nos infantis e nos séniores não querem dizer o mesmo — tocar na
+    equipa abre-a com a "Evolução da equipa", que a compara com ela própria.
   - **Por posição** (`scout-positions.js` para as contas, `views/scout-positions.js`
     para o ecrã; seletor "Jogos | Por posição" no topo do Scout): as atletas
     da MESMA posição lado a lado, para quem prepara a semana com duas ou três
@@ -2233,6 +2258,41 @@ separador antes de navegar (usado pelos cartões do Painel).
     sai da janela de impressão) e o Excel com tudo — Jogos, Atletas (época),
     Atleta x Jogo e Ações, uma por linha — porque quem quer cruzar a época
     numa tabela dinâmica precisa das ações em bruto e não só dos totais.
+- **Autoavaliação pós-jogo** (`supabase/autoavaliacao.sql`,
+  `game_self_reviews`; `selfReviewHTML` em `portal.js`, `selfReviewsBlock` em
+  `views/scout.js`): o Scout diz o que aconteceu, não diz como a atleta o
+  viveu. Nas 12 horas a seguir a um jogo, o «Hoje» do portal abre com quatro
+  perguntas — como te sentiste (5 caras, 😣 a 😄), o que correu melhor e o que
+  queres melhorar (um fundamento cada) e, opcional, uma frase ao treinador.
+  - **São toques e não texto**: a caminho de casa ninguém escreve um
+    parágrafo. Os toques mudam o rascunho (`srDraft`) sem re-desenhar o
+    portal; respondido, o cartão encolhe para a confirmação com "Mudar" (é
+    dela até a janela fechar) e desaparece sozinho quando fecha.
+  - **A janela é do servidor** (`self_review_opens`): abre quando o jogo acaba
+    (hora de fim; sem ela, 2 horas depois do início; sem hora, às 20h) e fecha
+    12 horas depois. `selfReviewWindow` em `compute.js` é o espelho, só para
+    não desenhar um cartão que já não aceita resposta. Passada a janela já não
+    é uma autoavaliação, é uma reconstrução.
+  - **Responde quem foi convocada**; sem convocatória, o plantel
+    (`self_review_roster`). Perguntar a quem não foi ao jogo é dizer-lhe que
+    ninguém reparou.
+  - **Escreve-se só pela RPC** `submit_self_review` (`security definer`,
+    `org_id` à mão). Lê a própria, o coordenador e o treinador das equipas que
+    treina — a direção fica de fora: é uma conversa entre a atleta e quem a
+    treina.
+  - **O aviso sai UMA vez por jogo**, pelo pg_cron (`send_self_review_prompts`,
+    a cada 15 min, com `self_review_prompts` a guardar os jogos já avisados), e
+    só nas 3 horas a seguir a abrir: um jogo de antes disto não manda avisos
+    fora de horas. **A frase ao treinador avisa-o** (é uma mensagem para ele);
+    as caras e os fundamentos não — vinte notificações por jogo ensinavam-no a
+    ignorar o sino.
+  - **O treinador lê-as no detalhe do jogo do Scout**, ao lado do que o Scout
+    mediu nesse fundamento ("A melhorar: Receção (scout: 8 de 10 receções
+    boas)") — é aí que está a conversa. Só com 3 ações ou mais; quem se sentiu
+    mal (😣/🙁) leva a barra âmbar. "N de M responderam" e se a janela ainda
+    está aberta.
+  - Sem a migração nada disto aparece (`state.selfReviewsReady`, falso quando
+    a tabela não existe) — a linha do `birthDateReady()`.
 - **Biblioteca de exercícios** (`supabase/exercicios.sql`, `views/exercicios.js`):
   o plano de treino escrevia-se de raiz todas as semanas. A biblioteca guarda
   cada exercício UMA vez e o plano passa a ser uma escolha ("Da biblioteca" no
@@ -3111,6 +3171,16 @@ separador antes de navegar (usado pelos cartões do Painel).
   do `players-qr.js` (janela nova, autónoma, com botão de imprimir). Servem
   para o que a app não consegue: entregar a ficha ao encarregado de educação,
   afixar o resumo do jogo no balneário, anexar um documento a um email.
+  - **A ficha do atleta leva o Scout desta época** (`scoutBlock`,
+    `loadPlayerScoutGames`), só a quem lê o Scout na app: jogos, pontos em
+    campo, erros por jogo e, por fundamento, as bem feitas e os primeiros
+    jogos contra os últimos. **Contra ela própria, nunca contra as colegas** —
+    a folha vai parar às mesmas mãos que o portal. Procura os jogos pelo
+    PLANTEL do jogo e não pela equipa atual (quem subiu a meio da época jogou
+    noutra). Como vai à rede antes de desenhar, a janela abre-se no próprio
+    toque (`openSheet({ win })`): aberta depois de um `await`, o Safari do
+    iPhone bloqueia-a como pop-up. Se o Scout falhar, a ficha sai sem ele e
+    di-lo.
   - **A folha respeita as permissões de quem a gera**: sem `canAccess('medico')`
     ou `canAccess('fisica')` as secções nem são construídas. Imprimir não pode
     ser uma porta lateral para dados reservados.

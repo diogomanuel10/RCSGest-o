@@ -18,12 +18,13 @@
 import {
   state, loadScouts, loadScoutData, createScout, saveScoutData, deleteScout, notifyScouts,
   claimScout, releaseScout, scoutHeartbeat, loadScoutStamp, subscribeScout,
-  saveGameResult, saveGameParticipation, dbErrorMessage,
+  saveGameResult, saveGameParticipation, dbErrorMessage, loadPlayerScoutGames, loadSelfReviews,
 } from '../store.js';
+import { renderAthleteGamePreview } from './portal.js';
 import { esc, emptyHTML, wireEmptyAction, loadingHTML, errorHTML } from '../ui.js';
 import { openModal, confirmDialog, wireDialog } from '../modal.js';
 import { canEdit, isCoordenador } from '../permissions.js';
-import { myTeams, teamById, teamName, gameResult, inCurrentSeason } from '../compute.js';
+import { myTeams, teamById, teamName, gameResult, inCurrentSeason, eventDateTime, seasonStart, selfReviewWindow } from '../compute.js';
 import { toastOk, toastError, toastInfo } from '../toast.js';
 import {
   ACT, COLS, ROWS, SYM, QN, MAX_SETS, emptyData, derive, court, setWinner, setsWon, hasPoints,
@@ -55,9 +56,11 @@ const scopedRows = (teamId) => state.scouts.filter((r) => r.team_id === teamId &
 // "Jogos" (a lista e os totais) ou "Por posição" (as atletas da mesma posição
 // lado a lado — `views/scout-positions.js`).
 let scoutMode = 'jogos';
-const modeToggleHTML = () => `<div class="cal-toggle scout-mode" role="group" aria-label="Ver">
-  <button class="cal-toggle__btn ${scoutMode === 'jogos' ? 'cal-toggle__btn--active' : ''}" type="button" data-scout-mode="jogos" aria-pressed="${scoutMode === 'jogos'}">Jogos</button>
-  <button class="cal-toggle__btn ${scoutMode === 'posicao' ? 'cal-toggle__btn--active' : ''}" type="button" data-scout-mode="posicao" aria-pressed="${scoutMode === 'posicao'}">Por posição</button>
+// "Por equipa" só existe a quem tem duas equipas ou mais (o coordenador, a
+// direção): com uma, é a lista de jogos outra vez.
+const MODES = [['jogos', 'Jogos'], ['posicao', 'Por posição'], ['equipas', 'Por equipa']];
+const modeToggleHTML = (teamsN = 1) => `<div class="cal-toggle scout-mode" role="group" aria-label="Ver">
+  ${MODES.filter(([k]) => k !== 'equipas' || teamsN >= 2).map(([k, l]) => `<button class="cal-toggle__btn ${scoutMode === k ? 'cal-toggle__btn--active' : ''}" type="button" data-scout-mode="${k}" aria-pressed="${scoutMode === k}">${l}</button>`).join('')}
 </div>`;
 // O detalhe de um jogo abre NA LISTA, por baixo da linha do jogo, e não num
 // modal: lê-se com a lista à vista e fecha-se no mesmo sítio onde se abriu
@@ -220,12 +223,18 @@ export function renderScout(container) {
         </div>
       </div>` : '';
 
+  if (scoutMode === 'equipas' && teams.length < 2) scoutMode = 'jogos';
+  if (scoutMode === 'equipas') {
+    renderClubOverview(container, teams);
+    return;
+  }
+
   // "Por posição": as contas são da época toda, por isso carregam-se as ações
   // dos jogos terminados (a mesma cache dos totais da época).
   if (scoutMode === 'posicao' && teams.length) {
     container.innerHTML = `
       <header class="page-head"><h1 class="section-title">Scout</h1></header>
-      ${modeToggleHTML()}
+      ${modeToggleHTML(teams.length)}
       ${teamSelectHTML}
       <section class="card" id="pz-box">${fin.length ? loadingHTML('A juntar os jogos da época…') : '<p class="muted" style="margin:0">Ainda não há jogos terminados com scout nesta equipa.</p>'}</section>`;
     container.querySelectorAll('[data-scout-mode]').forEach((b) => b.addEventListener('click', () => { scoutMode = b.dataset.scoutMode; renderScout(container); }));
@@ -245,7 +254,7 @@ export function renderScout(container) {
       <h1 class="section-title">Scout</h1>
       ${editable && teams.length ? '<button class="btn btn--accent" id="scout-new" type="button">+ Scout de um jogo</button>' : ''}
     </header>
-    ${teams.length ? modeToggleHTML() : ''}
+    ${teams.length ? modeToggleHTML(teams.length) : ''}
 
     ${active ? `
       <section class="card scout-resume">
@@ -354,6 +363,113 @@ export function renderScout(container) {
       body.innerHTML = `<div class="scout-season__body">${rotationBlock(datas, { multi: true })}${patternsBlock(datas, 'all', { multi: true, open: seasonPatOpen })}${statsBlock(datas, 'all', { multi: true, played: sumPlayed(done) })}</div>`;
       wirePatterns(body, seasonPatOpen);
     }).catch((err) => { body.innerHTML = errorHTML(dbErrorMessage(err)); });
+  }
+}
+
+// --- Por equipa (coordenador) ------------------------------------------------
+//
+// Com dez escalões, a pergunta do coordenador não é "como jogámos?" — é "que
+// equipas fazem scout, e o que diz o scout de cada uma?". Uma linha por equipa,
+// nesta época (ou em todas, com o mesmo botão da lista): jogos do calendário
+// já jogados, quantos têm scout (e quantos ficaram sem), o balanço, o último
+// scout e os quatro números que decidem jogos. As ações carregam-se em
+// segundo plano (a mesma cache dos totais), por isso a tabela aparece logo
+// com o que já se sabe e os números chegam a seguir.
+//
+// Não se pintam as equipas umas contra as outras: um 45% de side-out nos
+// infantis e nos séniores não querem dizer o mesmo. Comparar cada equipa com
+// ela própria é a "Evolução da equipa", a um toque na linha.
+function clubRowsBase(teams) {
+  const now = new Date();
+  return teams.map((t) => {
+    const rows = scopedRows(t.id);
+    const fin = rows.filter((r) => r.status === 'terminado');
+    const scouted = new Set(rows.map((r) => r.event_id).filter(Boolean));
+    const played = state.events.filter((e) => e.type === 'jogo' && e.team_id === t.id
+      && (allSeasons || inCurrentSeason(e.date)) && eventDateTime(e) < now);
+    const missing = played.filter((e) => !scouted.has(e.id)).length;
+    const res = fin.map(resultOf);
+    const last = rows.reduce((a, r) => (!a || String(r.game_date) > a ? String(r.game_date) : a), null);
+    return {
+      team: t, fin: fin.length, live: rows.length - fin.length, played: played.length, missing,
+      v: res.filter((r) => r.res === 'V').length, d: res.filter((r) => r.res === 'D').length, last,
+    };
+  }).sort((a, b) => b.fin - a.fin || teamName(a.team).localeCompare(teamName(b.team)));
+}
+function clubMetrics(games) {
+  const done = games.filter((g) => g.status === 'terminado').map((g) => g.data);
+  if (!done.length) return null;
+  const rt = rotationStats(done).tot;
+  const rec = qualityOf(teamCounts(done), 'RECEPTION');
+  const ts = teamSummary(done);
+  const p = (a, b, min) => (b >= min ? Math.round((a / b) * 100) : null);
+  return { so: p(rt.soWon, rt.so, 10), bp: p(rt.bpWon, rt.bp, 10), rec: p(rec.good, rec.n, 10), off: p(ts.ourErr, ts.their, 10) };
+}
+function renderClubOverview(container, teams) {
+  const base = clubRowsBase(teams);
+  const anyOlder = state.scouts.some((r) => teams.some((t) => t.id === r.team_id) && !inCurrentSeason(r.game_date));
+  const pct = (v) => (v == null ? '<span class="muted">—</span>' : `${v}%`);
+  const cell = (id, k) => `<td class="stat-col--center" data-cm="${esc(id)}:${k}"><span class="muted">…</span></td>`;
+  const noScout = base.filter((r) => r.played && !r.fin && !r.live).length;
+  container.innerHTML = `
+    <header class="page-head"><h1 class="section-title">Scout</h1></header>
+    ${modeToggleHTML(teams.length)}
+    <section class="card">
+      <div class="scout-season">
+        <div>
+          <h2 class="section-title" style="font-size:1.05rem;margin:0">${allSeasons ? 'Todas as épocas' : `Época${state.settings?.season ? ` ${state.settings.season}` : ''}`} · por equipa</h2>
+          <p class="muted" style="margin:0.2rem 0 0">${noScout
+            ? `${noScout} equipa${noScout === 1 ? '' : 's'} já ${noScout === 1 ? 'jogou' : 'jogaram'} sem nenhum jogo com scout.`
+            : 'Todas as equipas que já jogaram têm scout.'}</p>
+        </div>
+        ${anyOlder ? `<div class="cell-actions"><button class="btn btn--ghost btn--sm" type="button" id="season-scope" aria-pressed="${allSeasons}">${allSeasons ? 'Só esta época' : 'Incluir épocas anteriores'}</button></div>` : ''}
+      </div>
+      <div class="stat-table-wrap">
+        <table class="stat-table scout-club">
+          <thead><tr>
+            <th>Equipa</th>
+            <th class="stat-col--center" title="Jogos com scout terminado, de quantos o calendário diz que já se jogaram">Com scout</th>
+            <th class="stat-col--center">Balanço</th>
+            <th class="stat-col--center">Último</th>
+            <th class="stat-col--center" title="Pontos ganhos quando o adversário serve">Side-out</th>
+            <th class="stat-col--center" title="Pontos ganhos quando servimos nós">Break-point</th>
+            <th class="stat-col--center" title="Receções # ou +">Receção boa</th>
+            <th class="stat-col--center" title="Dos pontos do adversário, quantos foram erros nossos">Pontos oferecidos</th>
+          </tr></thead>
+          <tbody>
+            ${base.map((r) => `
+              <tr>
+                <td><button type="button" class="link-btn" data-club-team="${esc(r.team.id)}"><strong>${esc(teamName(r.team))}</strong></button>
+                  ${r.live ? '<span class="badge badge--warn">em curso</span>' : ''}</td>
+                <td class="stat-col--center">${r.fin}${r.played ? `<span class="muted"> de ${r.played}</span>` : ''}
+                  ${r.missing ? `<span class="badge badge--warn" title="Jogos do calendário já jogados sem scout">${r.missing} sem</span>` : ''}</td>
+                <td class="stat-col--center">${r.fin ? `${r.v}–${r.d}` : '<span class="muted">—</span>'}</td>
+                <td class="stat-col--center">${r.last ? esc(fmtDate(r.last).slice(0, 5)) : '<span class="muted">—</span>'}</td>
+                ${r.fin ? ['so', 'bp', 'rec', 'off'].map((k) => cell(r.team.id, k)).join('') : '<td class="stat-col--center"><span class="muted">—</span></td>'.repeat(4)}
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+      <p class="muted scout-footnote">Cada escalão joga a um nível diferente: estes números não servem para comparar equipas entre si, mas para ver onde cada uma está. Toca numa equipa para a ver por dentro — a "Evolução da equipa" compara-a com ela própria. Números com menos de 10 ações ficam em branco.</p>
+    </section>`;
+
+  container.querySelectorAll('[data-scout-mode]').forEach((b) => b.addEventListener('click', () => { scoutMode = b.dataset.scoutMode; renderScout(container); }));
+  container.querySelector('#season-scope')?.addEventListener('click', () => { allSeasons = !allSeasons; renderScout(container); });
+  container.querySelectorAll('[data-club-team]').forEach((b) => b.addEventListener('click', () => {
+    teamFilter = b.dataset.clubTeam; scoutMode = 'jogos'; seasonOpen = false; evoOpen = true; renderScout(container);
+  }));
+
+  // Os números de cada equipa, à medida que as ações chegam.
+  for (const r of base.filter((x) => x.fin)) {
+    seasonGames(r.team.id).then((games) => {
+      const m = clubMetrics(games);
+      for (const k of ['so', 'bp', 'rec', 'off']) {
+        const td = container.querySelector(`[data-cm="${r.team.id}:${k}"]`);
+        if (td) td.innerHTML = pct(m?.[k] ?? null);
+      }
+    }).catch(() => {
+      container.querySelectorAll(`[data-cm^="${r.team.id}:"]`).forEach((td) => { td.innerHTML = '<span class="muted" title="Não foi possível carregar">?</span>'; });
+    });
   }
 }
 
@@ -659,21 +775,33 @@ function paintDetail(container, box, st) {
   const f = st.filter;
   box.innerHTML = `
     ${g.status === 'terminado' ? analysisBlock(g.data, st.season) : ''}
+    ${selfReviewsBlock(g, st)}
     <div class="cell-actions">${setFilterHTML(g.data, f)}</div>
     ${patternsBlock([g.data], f, { open: st.open || (st.open = new Set()) })}
     ${statsBlock([g.data], f, { played: pointsPlayed(f === 'all' ? g.data : { ...g.data, events: g.data.events.filter((e) => e.set === Number(f)) }) })}
     <div class="scout-inline__actions">
       ${editable ? '<button class="btn btn--danger btn--sm" type="button" data-d-del>Apagar scout</button>' : ''}
       <span style="flex:1"></span>
+      ${g.status === 'terminado' ? '<button class="btn btn--ghost btn--sm" type="button" data-d-athlete>Ver como a atleta vê</button>' : ''}
       ${editable ? `<button class="btn btn--ghost btn--sm" type="button" data-d-resume>${g.status === 'terminado' ? 'Corrigir' : 'Continuar'}</button>` : ''}
       <button class="btn btn--ghost btn--sm" type="button" data-d-close>Fechar</button>
     </div>`;
   wirePatterns(box, st.open);
+  // As autoavaliações chegam depois do primeiro desenho (uma pergunta por jogo,
+  // e só quando o jogo está ligado ao calendário).
+  if (g.event_id && st.reviews === undefined && state.selfReviewsReady !== false) {
+    st.reviews = null;
+    loadSelfReviews(g.event_id)
+      .then((rows) => { st.reviews = rows; })
+      .catch(() => { st.reviews = false; })
+      .finally(() => { if (box.isConnected && openGameId === g.id) paintDetail(container, box, st); });
+  }
   box.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => {
     st.filter = b.dataset.set;
     paintDetail(container, box, st);
   }));
   box.querySelector('[data-d-resume]')?.addEventListener('click', () => openScoutById(g.id));
+  box.querySelector('[data-d-athlete]')?.addEventListener('click', () => openAthleteView(g));
   box.querySelector('[data-d-close]').addEventListener('click', () => {
     openGameId = null;
     renderScout(container);
@@ -690,6 +818,162 @@ function paintDetail(container, box, st) {
       if (LS.get(ACTIVE_KEY) === g.id) LS.del(ACTIVE_KEY);
     } catch (err) { toastError(dbErrorMessage(err)); }
   });
+}
+
+// --- Autoavaliação das atletas ---------------------------------------------------
+//
+// O que cada atleta disse do jogo nas 12 horas a seguir (`autoavaliacao.sql`),
+// ao lado do que o Scout mediu. É aí que está a conversa: "achas que
+// recebeste mal, e o scout diz 8 em 10 boas" ou "dizes que o serviço correu
+// bem, e foram 4 à rede". O número do Scout só aparece com 3 ações ou mais
+// nesse fundamento — com duas, a comparação é ruído.
+const SR_FACES = { 1: ['😣', 'Muito mal'], 2: ['🙁', 'Mal'], 3: ['😐', 'Assim-assim'], 4: ['🙂', 'Bem'], 5: ['😄', 'Muito bem'] };
+function selfReviewsBlock(g, st) {
+  if (!g.event_id || g.status !== 'terminado' || state.selfReviewsReady === false) return '';
+  if (st.reviews === undefined || st.reviews === null) {
+    return '<section class="scout-part"><h3 class="scout-part__title">Autoavaliação das atletas</h3><p class="muted" style="margin:0">A carregar…</p></section>';
+  }
+  if (st.reviews === false) return '';
+  const ev = state.events.find((e) => e.id === g.event_id);
+  const win = ev ? selfReviewWindow(ev) : null;
+  const now = new Date();
+  const squad = ev && (state.squads || []).find((s) => s.event_id === ev.id);
+  const squadIds = squad ? state.squadPlayers.filter((sp) => sp.squad_id === squad.id).map((sp) => sp.player_id) : [];
+  const expected = squadIds.length || (g.data.roster || []).length;
+  const nameOf = (pid) => (g.data.roster || []).find((r) => r.id === pid)?.name
+    || state.players.find((p) => p.id === pid)?.name || 'Atleta';
+  const c = counts([g.data]);
+  const scoutSays = (pid, k) => {
+    if (!k) return '';
+    const q = QUALITY.find((x) => x.k === k);
+    const o = qualityOf(c[pid] || {}, k);
+    if (!q || o.n < 3) return '';
+    return ` <span class="muted">(scout: ${o.good} de ${o.n} ${esc(q.what)})</span>`;
+  };
+  const label = (k) => QUALITY.find((x) => x.k === k)?.label || '';
+  const rows = st.reviews.slice().sort((a, b) => a.feeling - b.feeling);
+  const status = win && now < win.opens ? 'Abre quando o jogo acabar.'
+    : win && now <= win.closes ? `Aberta até às ${win.closes.toTimeString().slice(0, 5)}${win.closes.toDateString() !== now.toDateString() ? ' de amanhã' : ''}.`
+      : 'Fechada.';
+  const avg = rows.length ? rows.reduce((a, r) => a + r.feeling, 0) / rows.length : null;
+  return `<section class="scout-part">
+    <h3 class="scout-part__title">Autoavaliação das atletas</h3>
+    <p class="muted" style="margin:0 0 0.5rem">${rows.length} de ${expected} responderam · ${esc(status)}${avg != null ? ` · média ${SR_FACES[Math.round(avg)][0]} ${avg.toFixed(1).replace('.', ',')}` : ''}</p>
+    ${rows.length ? `<ul class="sr-list">${rows.map((r) => `
+      <li class="sr-row${r.feeling <= 2 ? ' sr-row--low' : ''}">
+        <span class="sr-row__face" title="${esc(SR_FACES[r.feeling][1])}" aria-label="${esc(SR_FACES[r.feeling][1])}">${SR_FACES[r.feeling][0]}</span>
+        <div class="sr-row__body">
+          <strong>${esc(nameOf(r.player_id))}</strong>
+          ${r.best ? `<span>Melhor: ${esc(label(r.best))}${scoutSays(r.player_id, r.best)}</span>` : ''}
+          ${r.improve ? `<span>A melhorar: ${esc(label(r.improve))}${scoutSays(r.player_id, r.improve)}</span>` : ''}
+          ${r.note ? `<span class="sr-row__note">“${esc(r.note)}”</span>` : ''}
+        </div>
+      </li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Ainda ninguém respondeu. As atletas com conta recebem um aviso quando o jogo acaba.</p>'}
+  </section>`;
+}
+
+// --- "Ver como a atleta vê" ---------------------------------------------------
+//
+// O treinador escolhe uma atleta do plantel do jogo e vê a página que ela tem
+// no portal — a mesma função de desenho (`renderAthleteGamePreview`), com os
+// dados recortados como o `my_scout_games` os entrega: só ela no plantel e as
+// ações das colegas sem dono. Serve para saber o que ela leu antes da
+// conversa de terça, e para confirmar que o portal não diz nada que não deva.
+// Os jogos com que se compara são os DELA (pelo plantel copiado para o jogo),
+// da época do jogo — a regra do portal.
+function asAthleteSees(row, pid) {
+  const d = row.data || {};
+  return {
+    id: row.id,
+    opponent: row.opponent,
+    game_date: row.game_date,
+    competition: row.competition || null,
+    data: {
+      v: d.v, cur: d.cur, cols: d.cols,
+      sets: d.sets || [],
+      roster: (d.roster || []).filter((r) => String(r.id) === String(pid)),
+      events: (d.events || []).map((e) => {
+        if (e.t === 'SUB' || String(e.pid) === String(pid)) return e;
+        const { pid: _drop, ...rest } = e;
+        return rest;
+      }),
+    },
+  };
+}
+
+function openAthleteView(g) {
+  const roster = (g.data.roster || []).slice().sort((a, b) => numOf(a) - numOf(b));
+  const played = pointsPlayed(g.data);
+  const acted = new Set((g.data.events || []).map((e) => e.pid).filter(Boolean));
+  const male = teamById(g.team_id)?.gender === 'M';
+  const ov = document.createElement('div');
+  ov.className = 'modal-overlay';
+  ov.innerHTML = `
+    <div class="modal card modal--wide scout-asathlete" role="dialog" aria-modal="true" aria-labelledby="sc-aa-title">
+      <div class="modal__head">
+        <h2 class="section-title" id="sc-aa-title">Ver como a atleta vê</h2>
+        <button class="modal__close" type="button" aria-label="Fechar">&times;</button>
+      </div>
+      <div class="scout-asathlete__body"></div>
+    </div>`;
+  const body = ov.querySelector('.scout-asathlete__body');
+  const cache = new Map(); // pid -> jogos dela, já recortados
+  let closeDlg = () => {};
+
+  const pick = () => {
+    body.innerHTML = `
+      <p class="muted" style="margin:0 0 0.75rem">Escolhe uma atleta para ver a página deste jogo tal como lhe aparece no portal: só os números dela, as colegas sem nome e a equipa em totais.</p>
+      <div class="scout-asathlete__list">
+        ${roster.map((p) => {
+          const n = played[p.id] || 0;
+          const off = !n && !acted.has(p.id);
+          return `<button type="button" class="scout-asathlete__pick${off ? ' is-off' : ''}" data-aa="${esc(p.id)}">
+            <span class="scout-asathlete__num">${esc(p.num || '–')}</span>
+            <span class="scout-asathlete__name">${esc(p.name)}</span>
+            <span class="muted">${off ? 'não jogou' : `${n} pts em campo`}</span>
+          </button>`;
+        }).join('')}
+      </div>`;
+    body.querySelectorAll('[data-aa]').forEach((b) => b.addEventListener('click', () => show(b.dataset.aa)));
+    body.querySelector('[data-aa]')?.focus();
+  };
+
+  const show = async (pid) => {
+    const p = roster.find((r) => String(r.id) === String(pid));
+    const name = p?.name || 'Atleta';
+    body.innerHTML = loadingHTML(`A abrir o jogo da ${name}…`);
+    let games = cache.get(pid);
+    if (!games) {
+      try {
+        const rows = await loadPlayerScoutGames(pid, inCurrentSeason(g.game_date) ? seasonStart() : null);
+        if (!rows.some((r) => r.id === g.id)) rows.push({ ...g, data: g.data });
+        games = rows
+          .sort((a, b) => String(b.game_date || '').localeCompare(String(a.game_date || '')))
+          .map((r) => asAthleteSees(r, pid));
+        cache.set(pid, games);
+      } catch (err) {
+        body.innerHTML = `${errorHTML(dbErrorMessage(err))}<button type="button" class="btn btn--ghost btn--sm" data-aa-back>‹ Outra atleta</button>`;
+        body.querySelector('[data-aa-back]').addEventListener('click', pick);
+        return;
+      }
+    }
+    if (!ov.isConnected) return;
+    const me = state.players.find((x) => x.id === pid) || { id: pid, name };
+    body.innerHTML = `
+      <div class="scout-asathlete__bar">
+        <span>O que <strong>${esc(name)}</strong> vê no portal</span>
+        <button type="button" class="btn btn--ghost btn--sm" data-aa-back>‹ Outra atleta</button>
+      </div>
+      <div class="scout-asathlete__page"></div>`;
+    body.querySelector('[data-aa-back]').addEventListener('click', pick);
+    renderAthleteGamePreview(body.querySelector('.scout-asathlete__page'), {
+      me, games, gameId: g.id, male, onClose: pick,
+    });
+  };
+
+  closeDlg = wireDialog(ov, { initialFocus: '.modal__close' });
+  pick();
+  return closeDlg;
 }
 
 // --- Blocos de estatística (secção, detalhe e ecrã de jogo) -----------------
