@@ -2196,6 +2196,16 @@ separador antes de navegar (usado pelos cartões do Painel).
       diz em quantas ações assenta; os erros sem tipo contam-se à parte.
     - O Excel leva as colunas "Zona" e "Tipo de erro" na folha das Ações,
       vazias quando não se marcaram.
+  - **Por equipa** (`renderClubOverview` em `views/scout.js`, terceiro modo
+    do seletor, só a quem tem duas equipas ou mais): com dez escalões, a
+    pergunta do coordenador é "que equipas fazem scout, e o que diz o scout de
+    cada uma?". Uma linha por equipa nesta época: jogos com scout de quantos o
+    calendário diz que já se jogaram (e quantos ficaram SEM), balanço, último
+    scout, side-out, break-point, receção boa e pontos oferecidos. A tabela
+    aparece logo e os números chegam à medida que as ações carregam (a cache
+    dos totais). **Não se pintam as equipas umas contra as outras**: 45% de
+    side-out nos infantis e nos séniores não querem dizer o mesmo — tocar na
+    equipa abre-a com a "Evolução da equipa", que a compara com ela própria.
   - **Por posição** (`scout-positions.js` para as contas, `views/scout-positions.js`
     para o ecrã; seletor "Jogos | Por posição" no topo do Scout): as atletas
     da MESMA posição lado a lado, para quem prepara a semana com duas ou três

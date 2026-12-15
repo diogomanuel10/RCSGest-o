@@ -23,7 +23,7 @@ import {
 import { esc, emptyHTML, wireEmptyAction, loadingHTML, errorHTML } from '../ui.js';
 import { openModal, confirmDialog, wireDialog } from '../modal.js';
 import { canEdit, isCoordenador } from '../permissions.js';
-import { myTeams, teamById, teamName, gameResult, inCurrentSeason } from '../compute.js';
+import { myTeams, teamById, teamName, gameResult, inCurrentSeason, eventDateTime } from '../compute.js';
 import { toastOk, toastError, toastInfo } from '../toast.js';
 import {
   ACT, COLS, ROWS, SYM, QN, MAX_SETS, emptyData, derive, court, setWinner, setsWon, hasPoints,
@@ -55,9 +55,11 @@ const scopedRows = (teamId) => state.scouts.filter((r) => r.team_id === teamId &
 // "Jogos" (a lista e os totais) ou "Por posição" (as atletas da mesma posição
 // lado a lado — `views/scout-positions.js`).
 let scoutMode = 'jogos';
-const modeToggleHTML = () => `<div class="cal-toggle scout-mode" role="group" aria-label="Ver">
-  <button class="cal-toggle__btn ${scoutMode === 'jogos' ? 'cal-toggle__btn--active' : ''}" type="button" data-scout-mode="jogos" aria-pressed="${scoutMode === 'jogos'}">Jogos</button>
-  <button class="cal-toggle__btn ${scoutMode === 'posicao' ? 'cal-toggle__btn--active' : ''}" type="button" data-scout-mode="posicao" aria-pressed="${scoutMode === 'posicao'}">Por posição</button>
+// "Por equipa" só existe a quem tem duas equipas ou mais (o coordenador, a
+// direção): com uma, é a lista de jogos outra vez.
+const MODES = [['jogos', 'Jogos'], ['posicao', 'Por posição'], ['equipas', 'Por equipa']];
+const modeToggleHTML = (teamsN = 1) => `<div class="cal-toggle scout-mode" role="group" aria-label="Ver">
+  ${MODES.filter(([k]) => k !== 'equipas' || teamsN >= 2).map(([k, l]) => `<button class="cal-toggle__btn ${scoutMode === k ? 'cal-toggle__btn--active' : ''}" type="button" data-scout-mode="${k}" aria-pressed="${scoutMode === k}">${l}</button>`).join('')}
 </div>`;
 // O detalhe de um jogo abre NA LISTA, por baixo da linha do jogo, e não num
 // modal: lê-se com a lista à vista e fecha-se no mesmo sítio onde se abriu
@@ -220,12 +222,18 @@ export function renderScout(container) {
         </div>
       </div>` : '';
 
+  if (scoutMode === 'equipas' && teams.length < 2) scoutMode = 'jogos';
+  if (scoutMode === 'equipas') {
+    renderClubOverview(container, teams);
+    return;
+  }
+
   // "Por posição": as contas são da época toda, por isso carregam-se as ações
   // dos jogos terminados (a mesma cache dos totais da época).
   if (scoutMode === 'posicao' && teams.length) {
     container.innerHTML = `
       <header class="page-head"><h1 class="section-title">Scout</h1></header>
-      ${modeToggleHTML()}
+      ${modeToggleHTML(teams.length)}
       ${teamSelectHTML}
       <section class="card" id="pz-box">${fin.length ? loadingHTML('A juntar os jogos da época…') : '<p class="muted" style="margin:0">Ainda não há jogos terminados com scout nesta equipa.</p>'}</section>`;
     container.querySelectorAll('[data-scout-mode]').forEach((b) => b.addEventListener('click', () => { scoutMode = b.dataset.scoutMode; renderScout(container); }));
@@ -245,7 +253,7 @@ export function renderScout(container) {
       <h1 class="section-title">Scout</h1>
       ${editable && teams.length ? '<button class="btn btn--accent" id="scout-new" type="button">+ Scout de um jogo</button>' : ''}
     </header>
-    ${teams.length ? modeToggleHTML() : ''}
+    ${teams.length ? modeToggleHTML(teams.length) : ''}
 
     ${active ? `
       <section class="card scout-resume">
@@ -354,6 +362,113 @@ export function renderScout(container) {
       body.innerHTML = `<div class="scout-season__body">${rotationBlock(datas, { multi: true })}${patternsBlock(datas, 'all', { multi: true, open: seasonPatOpen })}${statsBlock(datas, 'all', { multi: true, played: sumPlayed(done) })}</div>`;
       wirePatterns(body, seasonPatOpen);
     }).catch((err) => { body.innerHTML = errorHTML(dbErrorMessage(err)); });
+  }
+}
+
+// --- Por equipa (coordenador) ------------------------------------------------
+//
+// Com dez escalões, a pergunta do coordenador não é "como jogámos?" — é "que
+// equipas fazem scout, e o que diz o scout de cada uma?". Uma linha por equipa,
+// nesta época (ou em todas, com o mesmo botão da lista): jogos do calendário
+// já jogados, quantos têm scout (e quantos ficaram sem), o balanço, o último
+// scout e os quatro números que decidem jogos. As ações carregam-se em
+// segundo plano (a mesma cache dos totais), por isso a tabela aparece logo
+// com o que já se sabe e os números chegam a seguir.
+//
+// Não se pintam as equipas umas contra as outras: um 45% de side-out nos
+// infantis e nos séniores não querem dizer o mesmo. Comparar cada equipa com
+// ela própria é a "Evolução da equipa", a um toque na linha.
+function clubRowsBase(teams) {
+  const now = new Date();
+  return teams.map((t) => {
+    const rows = scopedRows(t.id);
+    const fin = rows.filter((r) => r.status === 'terminado');
+    const scouted = new Set(rows.map((r) => r.event_id).filter(Boolean));
+    const played = state.events.filter((e) => e.type === 'jogo' && e.team_id === t.id
+      && (allSeasons || inCurrentSeason(e.date)) && eventDateTime(e) < now);
+    const missing = played.filter((e) => !scouted.has(e.id)).length;
+    const res = fin.map(resultOf);
+    const last = rows.reduce((a, r) => (!a || String(r.game_date) > a ? String(r.game_date) : a), null);
+    return {
+      team: t, fin: fin.length, live: rows.length - fin.length, played: played.length, missing,
+      v: res.filter((r) => r.res === 'V').length, d: res.filter((r) => r.res === 'D').length, last,
+    };
+  }).sort((a, b) => b.fin - a.fin || teamName(a.team).localeCompare(teamName(b.team)));
+}
+function clubMetrics(games) {
+  const done = games.filter((g) => g.status === 'terminado').map((g) => g.data);
+  if (!done.length) return null;
+  const rt = rotationStats(done).tot;
+  const rec = qualityOf(teamCounts(done), 'RECEPTION');
+  const ts = teamSummary(done);
+  const p = (a, b, min) => (b >= min ? Math.round((a / b) * 100) : null);
+  return { so: p(rt.soWon, rt.so, 10), bp: p(rt.bpWon, rt.bp, 10), rec: p(rec.good, rec.n, 10), off: p(ts.ourErr, ts.their, 10) };
+}
+function renderClubOverview(container, teams) {
+  const base = clubRowsBase(teams);
+  const anyOlder = state.scouts.some((r) => teams.some((t) => t.id === r.team_id) && !inCurrentSeason(r.game_date));
+  const pct = (v) => (v == null ? '<span class="muted">—</span>' : `${v}%`);
+  const cell = (id, k) => `<td class="stat-col--center" data-cm="${esc(id)}:${k}"><span class="muted">…</span></td>`;
+  const noScout = base.filter((r) => r.played && !r.fin && !r.live).length;
+  container.innerHTML = `
+    <header class="page-head"><h1 class="section-title">Scout</h1></header>
+    ${modeToggleHTML(teams.length)}
+    <section class="card">
+      <div class="scout-season">
+        <div>
+          <h2 class="section-title" style="font-size:1.05rem;margin:0">${allSeasons ? 'Todas as épocas' : `Época${state.settings?.season ? ` ${state.settings.season}` : ''}`} · por equipa</h2>
+          <p class="muted" style="margin:0.2rem 0 0">${noScout
+            ? `${noScout} equipa${noScout === 1 ? '' : 's'} já ${noScout === 1 ? 'jogou' : 'jogaram'} sem nenhum jogo com scout.`
+            : 'Todas as equipas que já jogaram têm scout.'}</p>
+        </div>
+        ${anyOlder ? `<div class="cell-actions"><button class="btn btn--ghost btn--sm" type="button" id="season-scope" aria-pressed="${allSeasons}">${allSeasons ? 'Só esta época' : 'Incluir épocas anteriores'}</button></div>` : ''}
+      </div>
+      <div class="stat-table-wrap">
+        <table class="stat-table scout-club">
+          <thead><tr>
+            <th>Equipa</th>
+            <th class="stat-col--center" title="Jogos com scout terminado, de quantos o calendário diz que já se jogaram">Com scout</th>
+            <th class="stat-col--center">Balanço</th>
+            <th class="stat-col--center">Último</th>
+            <th class="stat-col--center" title="Pontos ganhos quando o adversário serve">Side-out</th>
+            <th class="stat-col--center" title="Pontos ganhos quando servimos nós">Break-point</th>
+            <th class="stat-col--center" title="Receções # ou +">Receção boa</th>
+            <th class="stat-col--center" title="Dos pontos do adversário, quantos foram erros nossos">Pontos oferecidos</th>
+          </tr></thead>
+          <tbody>
+            ${base.map((r) => `
+              <tr>
+                <td><button type="button" class="link-btn" data-club-team="${esc(r.team.id)}"><strong>${esc(teamName(r.team))}</strong></button>
+                  ${r.live ? '<span class="badge badge--warn">em curso</span>' : ''}</td>
+                <td class="stat-col--center">${r.fin}${r.played ? `<span class="muted"> de ${r.played}</span>` : ''}
+                  ${r.missing ? `<span class="badge badge--warn" title="Jogos do calendário já jogados sem scout">${r.missing} sem</span>` : ''}</td>
+                <td class="stat-col--center">${r.fin ? `${r.v}–${r.d}` : '<span class="muted">—</span>'}</td>
+                <td class="stat-col--center">${r.last ? esc(fmtDate(r.last).slice(0, 5)) : '<span class="muted">—</span>'}</td>
+                ${r.fin ? ['so', 'bp', 'rec', 'off'].map((k) => cell(r.team.id, k)).join('') : '<td class="stat-col--center"><span class="muted">—</span></td>'.repeat(4)}
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+      <p class="muted scout-footnote">Cada escalão joga a um nível diferente: estes números não servem para comparar equipas entre si, mas para ver onde cada uma está. Toca numa equipa para a ver por dentro — a "Evolução da equipa" compara-a com ela própria. Números com menos de 10 ações ficam em branco.</p>
+    </section>`;
+
+  container.querySelectorAll('[data-scout-mode]').forEach((b) => b.addEventListener('click', () => { scoutMode = b.dataset.scoutMode; renderScout(container); }));
+  container.querySelector('#season-scope')?.addEventListener('click', () => { allSeasons = !allSeasons; renderScout(container); });
+  container.querySelectorAll('[data-club-team]').forEach((b) => b.addEventListener('click', () => {
+    teamFilter = b.dataset.clubTeam; scoutMode = 'jogos'; seasonOpen = false; evoOpen = true; renderScout(container);
+  }));
+
+  // Os números de cada equipa, à medida que as ações chegam.
+  for (const r of base.filter((x) => x.fin)) {
+    seasonGames(r.team.id).then((games) => {
+      const m = clubMetrics(games);
+      for (const k of ['so', 'bp', 'rec', 'off']) {
+        const td = container.querySelector(`[data-cm="${r.team.id}:${k}"]`);
+        if (td) td.innerHTML = pct(m?.[k] ?? null);
+      }
+    }).catch(() => {
+      container.querySelectorAll(`[data-cm^="${r.team.id}:"]`).forEach((td) => { td.innerHTML = '<span class="muted" title="Não foi possível carregar">?</span>'; });
+    });
   }
 }
 
