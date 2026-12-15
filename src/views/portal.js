@@ -51,6 +51,7 @@ import {
   playerPhotoReady,
   myUpcomingAppointments,
   myRehabPlan,
+  inCurrentSeason,
 } from '../compute.js';
 import {
   EVENT_TYPE_LABEL,
@@ -75,6 +76,10 @@ import {
 let portalTab = 'hoje';
 let drillsShowAll = false;
 let scoutShowAll = false;
+// Jogos das épocas anteriores à vista? Por omissão só os desta época: o
+// "antes e agora", os erros por jogo e o "mais do que costumas" comparavam-na
+// com a atleta que ela era há dois anos, noutro escalão.
+let scoutAllSeasons = false;
 
 // O jogo aberto no separador «Jogos» e a vista escolhida dentro dele. Estado de
 // UI, como o separador: sobrevive aos re-desenhos do store.
@@ -1993,8 +1998,13 @@ function jogosHTML(me) {
     loadMyScoutGames();
     return '<section class="card portal-section"><p class="portal-section__note">A carregar os jogos…</p></section>';
   }
-  const games = state.myScoutGames;
-  if (!games.length && state.myScoutGamesFailed) {
+  const allGames = state.myScoutGames;
+  const olderN = allGames.filter((g) => !inCurrentSeason(g.game_date)).length;
+  const games = scoutAllSeasons ? allGames : allGames.filter((g) => inCurrentSeason(g.game_date));
+  const scopeBtn = olderN
+    ? `<button class="btn btn--link portal-section__more" data-scout-seasons type="button">${scoutAllSeasons ? 'Mostrar só esta época' : `Ver os jogos das épocas anteriores (${olderN})`}</button>`
+    : '';
+  if (!allGames.length && state.myScoutGamesFailed) {
     return `
     <section class="card portal-section">
       <h2 class="section-title portal-section__title">Os meus jogos</h2>
@@ -2002,17 +2012,22 @@ function jogosHTML(me) {
       <button type="button" class="btn btn--primary btn--sm" data-scout-retry>Tentar de novo</button>
     </section>`;
   }
+  // Um jogo aberto é uma página própria (ver «Um jogo, aberto»). Pode vir de
+  // outra época (aberto do «Hoje», ou com as anteriores à vista): compara-se
+  // então com os jogos da época dele.
+  const open = openGameId && allGames.find((g) => g.id === openGameId);
+  if (open) return gamePageHTML(open, me, games.includes(open) ? games : allGames);
+
   if (!games.length) {
     return `
     <section class="card portal-section">
       <h2 class="section-title portal-section__title">Os meus jogos</h2>
-      <p class="portal-section__note">Ainda não há jogos com estatística. Aparecem aqui quando o treinador fizer o scout de um jogo da tua equipa.</p>
+      <p class="portal-section__note">${olderN
+        ? 'Ainda não há jogos com estatística nesta época. Aparecem aqui quando o treinador fizer o scout de um jogo teu.'
+        : 'Ainda não há jogos com estatística. Aparecem aqui quando o treinador fizer o scout de um jogo da tua equipa.'}</p>
+      ${scopeBtn}
     </section>`;
   }
-
-  // Um jogo aberto é uma página própria (ver «Um jogo, aberto»).
-  const open = openGameId && games.find((g) => g.id === openGameId);
-  if (open) return gamePageHTML(open, me, games);
   openGameId = null;
 
   const datas = games.map((g) => g.data);
@@ -2029,6 +2044,7 @@ function jogosHTML(me) {
              ${scoutShowAll ? 'Mostrar só os últimos' : `Mostrar os restantes ${rest}`}
            </button>`
         : ''}
+      ${scopeBtn}
       ${helpHTML(used, { charts: games.length >= 3 })}
     </section>`;
 
@@ -2044,7 +2060,7 @@ function jogosHTML(me) {
   return `
     ${list}
     <section class="card portal-section">
-      <h2 class="section-title portal-section__title">A minha época</h2>
+      <h2 class="section-title portal-section__title">${scoutAllSeasons ? 'Todas as épocas' : 'A minha época'}</h2>
       <p class="sb-meta">${games.length} jogos · ${w} vitória${w === 1 ? '' : 's'} · ${played} pontos em campo</p>
       <div class="sb-stack">
         ${seasonHero(games, me, used)}
@@ -2092,7 +2108,7 @@ function lastGameCardHTML(me) {
   const c = counts([data])[me.id] || {};
   const played = pointsPlayed(data)[me.id] || 0;
   if (!Object.keys(c).length && !played) return '';
-  const others = games.slice(1).map((x) => x.data);
+  const others = games.slice(1).filter((x) => inCurrentSeason(x.game_date)).map((x) => x.data);
   const h = heroParts(data, me, others.length >= 2 ? myAverages(others, me) : null);
   const st = playerStats(c);
   const head = myHeadline(c);
@@ -2719,6 +2735,11 @@ function wire(container, me, team, { animate = false } = {}) {
   );
 
   wireCourts(container);
+  container.querySelector('[data-scout-seasons]')?.addEventListener('click', () => {
+    scoutAllSeasons = !scoutAllSeasons;
+    scoutShowAll = false;
+    renderPortal(container);
+  });
   container.querySelector('[data-scout-retry]')?.addEventListener('click', () => {
     state.myScoutGames = null;
     state.myScoutGamesFailed = false;

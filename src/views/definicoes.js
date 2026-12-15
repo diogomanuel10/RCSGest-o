@@ -2,11 +2,11 @@
 
 import { state, saveSettings, dbErrorMessage, uploadArticlePhoto, deleteArticlePhoto, articlePhotoUrl } from '../store.js';
 import { esc, euros } from '../ui.js';
-import { toastOk } from '../toast.js';
+import { toastOk, toastError } from '../toast.js';
 import { confirmDialog } from '../modal.js';
 import { isCoordenador } from '../permissions.js';
 import { hasDemoData, seedDemoData, clearDemoData } from '../demo-data.js';
-import { escaloes, positions, sport, allEquipmentArticles, equipmentArticlesReady } from '../compute.js';
+import { escaloes, positions, sport, allEquipmentArticles, equipmentArticlesReady, seasonStart, seasonStartReady } from '../compute.js';
 import { SPORTS, SPORT_POSITIONS, TEXT_SIZES, DEFAULT_EQUIPMENT_ARTICLES } from '../constants.js';
 import { openModal } from '../modal.js';
 import { branding, logoSrc, defaultLogo, parseHex, DEFAULT_BRANDING } from '../branding.js';
@@ -138,6 +138,22 @@ export function renderDefinicoes(container) {
       <div class="row" style="justify-content:flex-end">
         <button class="btn btn--primary" id="open-rollover" type="button">Abrir assistente</button>
       </div>
+      ${seasonStartReady() ? `
+      <form class="row season-start" id="season-start-form" style="align-items:flex-end;gap:0.75rem;flex-wrap:wrap;margin-top:1rem">
+        <div class="field" style="margin:0">
+          <label for="season-start">A época começou a</label>
+          <input type="date" id="season-start" value="${esc(seasonStart())}" required />
+        </div>
+        <button class="btn btn--ghost" type="submit">Guardar</button>
+      </form>
+      <p class="muted" style="margin:0.4rem 0 0;font-size:0.85rem">
+        É a partir deste dia que se contam os jogos e os números "da época" — no Scout do treinador e na página de cada atleta.
+        ${state.settings.season_start ? '' : 'Ainda não foi escolhido: por omissão conta o 1 de agosto.'}
+      </p>` : `
+      <p class="muted" style="margin:0.75rem 0 0;font-size:0.85rem">
+        Para escolher o dia em que a época começa, corre <code>supabase/inicio-epoca.sql</code> no SQL Editor do Supabase.
+        Até lá conta o 1 de agosto.
+      </p>`}
     </section>
     ` : ''}
 
@@ -569,6 +585,12 @@ export function renderDefinicoes(container) {
     }
   });
 
+  container.querySelector('#season-start-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const v = container.querySelector('#season-start')?.value;
+    if (!v) return;
+    try { await saveSettings({ season_start: v }); } catch (err) { toastError(dbErrorMessage(err)); }
+  });
   container.querySelector('#open-rollover')?.addEventListener('click', async () => {
     const { openSeasonRollover } = await import('./nova-epoca.js');
     openSeasonRollover();

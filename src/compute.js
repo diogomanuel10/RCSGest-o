@@ -20,6 +20,27 @@ const DOC_ALERT_RANK = { expired: 0, missing: 1, soon: 2 };
 
 // Lista de escalões em vigor (configurável nas Definições). Recorre à lista
 // por omissão se ainda não houver nada guardado.
+// --- Época ------------------------------------------------------------------
+//
+// Onde começa a época em vigor. A etiqueta ("2026/2027") não o diz, e sem
+// isto tudo o que se chama "da época" misturava anos. Vale a data guardada
+// (`settings.season_start`, escrita pela viragem de época ou nas Definições);
+// sem ela, o 1 de agosto do primeiro ano da etiqueta; sem etiqueta legível, o
+// 1 de agosto mais recente. Devolve 'AAAA-MM-DD', para comparar com as datas
+// dos jogos como texto.
+export function seasonStart() {
+  const s = state.settings || {};
+  if (s.season_start) return String(s.season_start).slice(0, 10);
+  const m = /^(\d{4})/.exec(String(s.season || '').trim());
+  if (m) return `${m[1]}-08-01`;
+  const d = new Date();
+  return `${d.getMonth() >= 7 ? d.getFullYear() : d.getFullYear() - 1}-08-01`;
+}
+// A coluna já existe (correu `supabase/inicio-epoca.sql`)? Só aí se oferece
+// o campo — a linha do `birthDateReady()`.
+export const seasonStartReady = () => 'season_start' in (state.settings || {});
+export const inCurrentSeason = (date) => !!date && String(date).slice(0, 10) >= seasonStart();
+
 export function escaloes() {
   const e = state.settings?.escaloes;
   return Array.isArray(e) && e.length ? e : DEFAULT_ESCALOES;
