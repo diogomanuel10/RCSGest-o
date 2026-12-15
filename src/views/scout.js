@@ -1285,15 +1285,30 @@ export function openScoutLive(row, { view = false } = {}) {
   const g = toGame(row);
   const DEV = deviceId();
   let mode = view ? 'view' : 'write';
-  // A cópia do dispositivo ganha se for mais recente: é a que tem os toques
-  // que não chegaram a sair (rede no pavilhão). Só para quem marca — quem vê
-  // quer o que está na nuvem.
+  // A cópia do dispositivo tem os toques que não chegaram a sair (rede no
+  // pavilhão), e ganha à nuvem — mas só se a nuvem ainda for a versão de onde
+  // ela partiu (`base`, o `updated_at` que este dispositivo conhecia). Ganhava
+  // por ser "mais recente", comparando a hora do telemóvel com a do servidor:
+  // com o relógio adiantado, uma cópia velha reabria por cima das ações que
+  // outro dispositivo marcou entretanto e apagava-as ao gravar. Cópias de
+  // antes disto (sem `base`) seguem a regra antiga. Só para quem marca — quem
+  // vê quer o que está na nuvem.
   const backup = view ? null : LS.get(backupKey(g.id));
   let pendingFromBackup = false;
-  if (backup && backup.data && backup.at > Date.parse(row.updated_at || 0)) {
-    g.data = normalize(backup.data, row);
-    g.status = backup.status || g.status;
-    pendingFromBackup = true;
+  let staleBackup = false;
+  if (backup && backup.data) {
+    const hasBase = Object.prototype.hasOwnProperty.call(backup, 'base');
+    const usable = hasBase
+      ? (backup.base || null) === (row.updated_at || null)
+      : backup.at > Date.parse(row.updated_at || 0);
+    if (usable) {
+      g.data = normalize(backup.data, row);
+      g.status = backup.status || g.status;
+      pendingFromBackup = true;
+    } else if (hasBase) {
+      staleBackup = true;
+      LS.del(backupKey(g.id));
+    }
   }
   if (!view && g.status === 'em_curso') LS.set(ACTIVE_KEY, g.id);
   // Quem tem o jogo, tal como se sabe agora. `prevWriter` é o dono que quem
@@ -1345,7 +1360,7 @@ export function openScoutLive(row, { view = false } = {}) {
   // --- Gravação ---------------------------------------------------------------
   function touch() {
     dirty = true;
-    LS.set(backupKey(g.id), { at: Date.now(), data: g.data, status: g.status });
+    LS.set(backupKey(g.id), { at: Date.now(), base: g.updated_at || null, data: g.data, status: g.status });
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, 800);
   }
@@ -1375,6 +1390,10 @@ export function openScoutLive(row, { view = false } = {}) {
     }
     saving = false;
     if (lost) { dirty = true; lose(await loadScoutStamp(g.id).catch(() => null)); return; }
+    // Tudo na nuvem: a cópia do dispositivo já não tem nada que a nuvem não
+    // tenha. Fica só enquanto houver alguma coisa por subir — é isso que faz
+    // uma cópia encontrada ao reabrir querer dizer "ações por enviar".
+    if (!dirty && ui.sync === 'ok') LS.del(backupKey(g.id));
     paintSync();
     if (again) { again = false; flush(); }
     else if (closing && !dirty && ui.sync === 'ok') releaseScout(g.id, DEV).catch(() => {});
@@ -1729,7 +1748,7 @@ export function openScoutLive(row, { view = false } = {}) {
     if (!ok) return;
     g.status = 'terminado';
     dirty = true;
-    LS.set(backupKey(g.id), { at: Date.now(), data: g.data, status: g.status });
+    LS.set(backupKey(g.id), { at: Date.now(), base: g.updated_at || null, data: g.data, status: g.status });
     await flush();
     if (mode !== 'write') return; // outro dispositivo ficou com o jogo entretanto
     if (ui.sync !== 'ok') {
@@ -2244,4 +2263,5 @@ export function openScoutLive(row, { view = false } = {}) {
     .then(async (ok) => { if (!ok) lose(await loadScoutStamp(g.id).catch(() => null)); })
     .catch(() => { /* sem rede */ });
   if (pendingFromBackup && canWrite) { dirty = true; flush(); }
+  if (staleBackup) toastInfo('Este dispositivo tinha ações deste jogo por enviar, mas o jogo foi alterado noutro dispositivo depois disso. Ficou a versão guardada na nuvem.');
 }

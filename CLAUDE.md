@@ -1722,8 +1722,13 @@ separador antes de navegar (usado pelos cartões do Painel).
     com a segunda, um toque feito menos de um segundo antes de "Sair"
     encontrava a gravação anterior "ok", o temporizador cancelado, e a ação
     ficava só no dispositivo. Fechar a app ou o separador (`pagehide`) faz uma
-    última tentativa. Ao reabrir, a cópia do dispositivo ganha se for mais
-    recente. O jogo em curso fica marcado no dispositivo
+    última tentativa. Ao reabrir, a cópia do dispositivo ganha **só se a
+    nuvem ainda for a versão de onde ela partiu** (`base`, o `updated_at` que
+    o dispositivo conhecia) — e não por ser "mais recente": isso comparava o
+    relógio do telemóvel com o do servidor, e um telemóvel adiantado reabria
+    uma cópia velha por cima do que outro dispositivo marcou. Se a nuvem
+    mudou entretanto, fica a nuvem e diz-se. A cópia apaga-se quando tudo
+    subiu, por isso uma cópia encontrada quer dizer "ações por enviar". O jogo em curso fica marcado no dispositivo
     (`rumia-scout-active`) e a secção oferece "Retomar".
   - **Um dispositivo marca de cada vez; os outros veem ao vivo.** Dois
     telemóveis a gravar o mesmo jogo era o último a gravar a apagar o que o
