@@ -138,9 +138,14 @@ create policy "gsc_write" on game_scouts for all to authenticated
 -- ---------------------------------------------------------------------
 -- A atleta não lê `game_scouts` (não há política de SELECT para ela): uma
 -- política é por LINHA e não por coluna, e a linha de um jogo leva as ações de
--- todas as colegas. Lê-se por esta RPC, que devolve os jogos TERMINADOS da
--- equipa dela com as ações das outras ANÓNIMAS — sem `pid`.
+-- todas as colegas. Lê-se por esta RPC, que devolve os jogos TERMINADOS em
+-- que ELA estava no plantel, com as ações das outras ANÓNIMAS — sem `pid`.
 --
+--   • São os jogos DELA e não os da equipa atual. Filtrar pela equipa fazia
+--     duas coisas erradas de uma vez na viragem de época: quem subia de
+--     escalão perdia o histórico todo, e passava a ver a época passada da
+--     equipa nova — jogos onde nunca esteve, a dizer "não jogaste". O plantel
+--     copiado para o jogo (`data.roster`) é o registo de quem lá estava.
 --   • Sem o `pid`, as ações das colegas continuam a contar para o marcador e
 --     para os totais da equipa (pontos de ataque, ases, erros nossos), mas
 --     deixam de ter dono. Comparar-se à colega do lado não ajuda ninguém a
@@ -164,11 +169,9 @@ as $$
 declare
   me  uuid := public.athlete_player_id();
   org uuid := public.current_org_id();
-  tm  uuid;
 begin
   if me is null or org is null then return '[]'::jsonb; end if;
-  select team_id into tm from public.players where id = me and org_id = org;
-  if tm is null then return '[]'::jsonb; end if;
+  if not exists (select 1 from public.players where id = me and org_id = org) then return '[]'::jsonb; end if;
 
   return coalesce((
     select jsonb_agg(jsonb_build_object(
@@ -190,7 +193,8 @@ begin
       )
     ) order by g.game_date desc, g.created_at desc)
     from public.game_scouts g
-    where g.org_id = org and g.team_id = tm and g.status = 'terminado'
+    where g.org_id = org and g.status = 'terminado'
+      and coalesce(g.data->'roster', '[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id', me::text))
   ), '[]'::jsonb);
 end;
 $$;

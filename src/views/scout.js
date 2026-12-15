@@ -194,6 +194,10 @@ export function renderScout(container) {
   const rows = state.scouts.filter((r) => r.team_id === teamFilter);
   const fin = rows.filter((r) => r.status === 'terminado');
   const v = fin.filter((r) => resultOf(r).res === 'V').length;
+  // As derrotas contam-se, não se deduzem: um jogo terminado a meio (1–1, um
+  // set por acabar) não é derrota nenhuma, e "jogos − vitórias" dava-o como tal.
+  const dLost = fin.filter((r) => resultOf(r).res === 'D').length;
+  const dOther = fin.length - v - dLost;
   const activeId = LS.get(ACTIVE_KEY);
   const active = activeId && state.scouts.find((r) => r.id === activeId && r.status === 'em_curso');
   const teamSelectHTML = teams.length > 1 ? `
@@ -250,7 +254,8 @@ export function renderScout(container) {
           <div class="scout-chips">
             <span class="badge badge--info">${fin.length} jogo${fin.length === 1 ? '' : 's'}</span>
             <span class="badge badge--ok">${v} V</span>
-            <span class="badge badge--danger">${fin.length - v} D</span>
+            <span class="badge badge--danger">${dLost} D</span>
+            ${dOther ? `<span class="badge" title="Jogos terminados sem vencedor (sets por acabar)">${dOther} sem vencedor</span>` : ''}
           </div>
         </div>
         <div class="cell-actions">
@@ -1535,11 +1540,33 @@ export function openScoutLive(row, { view = false } = {}) {
   // --- Ações -----------------------------------------------------------------
   const curSet = () => D().sets[D().cur];
 
-  function act(t, q) {
+  // Um set acabado não leva mais ações. Com o "Set ganho" no ecrã os botões
+  // continuavam a contar, e quem se esquecia de carregar em "Novo set" metia
+  // os pontos seguintes no set errado (26–20, 27–20…) — estragando o parcial,
+  // o resultado e os pontos jogados de cada atleta. Pergunta-se uma vez.
+  let askingSet = false;
+  async function setOver() {
+    const si = D().cur;
+    if (!setWinner(D(), si)) return false;
+    if (askingSet) return true;
+    askingSet = true;
+    const d = derive(D(), si);
+    const more = D().sets.length < MAX_SETS;
+    const ok = await confirmDialog(
+      `O ${si + 1}º set já acabou (${d.our}–${d.their}): esta ação não entra nele. ${more ? 'Passar ao set seguinte?' : 'Terminar o jogo?'} (Se o set foi dado por acabar por engano, usa "Anular última".)`,
+      { confirmLabel: more ? 'Novo set' : 'Fim de jogo', danger: false },
+    );
+    askingSet = false;
+    if (ok && canWrite) { if (more) newSet(); else finish(); }
+    return true;
+  }
+
+  async function act(t, q) {
     if (!canWrite) return;
     const set = curSet();
     if (!set.firstServer) { toastInfo('Indica primeiro quem começa a servir.'); return; }
     if (derive(D(), D().cur).lineup.some((x) => !x)) { toastInfo('Completa a formação (6 atletas) antes de marcar.'); openLineup(); return; }
+    if (await setOver()) return;
     if (t !== 'OPPONENT' && !ui.sel) {
       toastInfo('Toca primeiro na atleta (ou usa as teclas 1–6).');
       const c = overlay.querySelector('.scout-court');
@@ -1693,9 +1720,11 @@ export function openScoutLive(row, { view = false } = {}) {
     const linked = g.event_id && state.events.some((e) => e.id === g.event_id);
     const canResult = linked && canEdit('game_results');
     const prior = canResult && gameResult(g.event_id);
-    const msg = canResult
+    const cs = D().cur;
+    const open = hasPoints(D(), cs) && !setWinner(D(), cs) ? (() => { const x = derive(D(), cs); return `O ${cs + 1}º set ficou por acabar (${x.our}–${x.their}). `; })() : '';
+    const msg = open + (canResult
       ? `Terminar o jogo? Os parciais (${partials(D()).map((s) => `${s.our}-${s.their}`).join(', ') || 'sem pontos'}) e os pontos jogados de cada atleta vão para o resultado do jogo no calendário${prior ? ', substituindo o que lá está' : ''}.`
-      : 'Terminar o jogo? Fica guardado no histórico da equipa, onde podes ver as estatísticas e exportar.';
+      : 'Terminar o jogo? Fica guardado no histórico da equipa, onde podes ver as estatísticas e exportar.');
     const ok = await confirmDialog(msg, { confirmLabel: 'Terminar jogo', danger: false });
     if (!ok) return;
     g.status = 'terminado';

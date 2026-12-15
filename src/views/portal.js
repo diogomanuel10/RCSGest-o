@@ -163,6 +163,16 @@ function shortDay(dt) {
 
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
+// O adversário tem o género da equipa dela, e as frases do Scout falam dele
+// a toda a hora ("o bloco delas", "quando elas serviam"). Estavam escritas só
+// no feminino, e um atleta de uma equipa masculina lia-as assim. O sexo vive
+// na EQUIPA (`teams.gender`, a regra do `playerGender`); sem ele fica o
+// feminino, que era como tudo estava.
+let maleTeam = false;
+const W = () => (maleTeam
+  ? { they: 'eles', They: 'Eles', of: 'deles', setter: 'ao distribuidor', attacker: 'o atacante', self: 'próprio', mates: 'dos colegas' }
+  : { they: 'elas', They: 'Elas', of: 'delas', setter: 'à distribuidora', attacker: 'a atacante', self: 'própria', mates: 'das colegas' });
+
 // "Hoje" / "Amanhã" / "Sexta-feira, 29 de agosto". No cabeçalho de ação a
 // distância importa mais do que a data: quem abre o portal à segunda quer
 // saber se é hoje, não que dia do mês é.
@@ -208,6 +218,7 @@ export function renderPortal(container) {
   }
 
   const team = teamById(me.team_id);
+  maleTeam = team?.gender === 'M';
   const availability = state.availability.find((a) => a.player_id === me.id);
   const upcoming = myUpcoming(me, 8);
   const next = upcoming[0] || null;
@@ -1051,27 +1062,27 @@ function mainQuality(datas, me) {
 // palavras de quem tem catorze anos. Fechado por omissão — quem já sabe não
 // tem de passar por cima disto todas as vezes —, e só com os fundamentos que
 // se marcaram.
-const HELP = {
-  RECEPTION: ['Receção', 'Boa: a bola chegou à distribuidora e deu para atacar. Difícil: ficou em jogo, mas difícil de atacar. Erro: ponto para o adversário.'],
-  ATTACK: ['Ataque', 'Ponto: a bola caiu no campo delas ou ficou perdida para elas. Defendido: elas defenderam e o jogo seguiu — não é erro. Bloqueado: o bloco delas parou a bola e ganhou o ponto. Erro: fora ou na rede.'],
+const HELP = () => ({
+  RECEPTION: ['Receção', `Boa: a bola chegou ${W().setter} e deu para atacar. Difícil: ficou em jogo, mas difícil de atacar. Erro: ponto para o adversário.`],
+  ATTACK: ['Ataque', `Ponto: a bola caiu no campo ${W().of} ou ficou perdida para ${W().they}. Defendido: ${W().they} defenderam e o jogo seguiu — não é erro. Bloqueado: o bloco ${W().of} parou a bola e ganhou o ponto. Erro: fora ou na rede.`],
   SERVICE: ['Serviço', 'Ás: ponto direto. Em jogo: entrou e o jogo seguiu. Erro: fora ou na rede. A percentagem é a dos serviços que entraram.'],
   DEFENSE: ['Defesa', 'Boa: a bola ficou jogável para a equipa. Difícil: ficou em jogo, mas difícil de jogar. Erro: a bola caiu ou ficou impossível de jogar.'],
-  SETTING: ['Passe', 'Bom: a atacante pôde atacar à vontade. Difícil: deu para jogar, mas com dificuldade. Erro: dupla, condução ou bola perdida.'],
+  SETTING: ['Passe', `Bom: ${W().attacker} pôde atacar à vontade. Difícil: deu para jogar, mas com dificuldade. Erro: dupla, condução ou bola perdida.`],
   BLOCK: ['Bloco', 'Ponto: o teu bloco ganhou o ponto. Toque: tocaste e a bola ficou em jogo. Erro: rede ou bola que saiu por ti.'],
-};
+});
 function helpHTML(used, { charts = false } = {}) {
   return `<details class="sc-help">
     <summary>Como ler isto</summary>
     <div class="sc-help__body">
       <dl>
         <dt>Pontos que jogaste</dt><dd>Quantos pontos do jogo estiveste dentro de campo. Diz quanto jogaste — não quanto jogaste bem.</dd>
-        ${QUALITY.filter((q) => used.has(q.k)).map((q) => `<dt>${esc(HELP[q.k][0])}</dt><dd>${esc(HELP[q.k][1])}</dd>`).join('')}
+        ${(() => { const h = HELP(); return QUALITY.filter((q) => used.has(q.k)).map((q) => `<dt>${esc(h[q.k][0])}</dt><dd>${esc(h[q.k][1])}</dd>`).join(''); })()}
       </dl>
       <p><strong>As barras de cada jogo</strong> têm todas as tuas ações, cada parte do tamanho do que aconteceu, com os números escritos por baixo. O erro, às riscas vermelhas, aparece sempre, por pequeno que seja.</p>
-      <p><strong>Nos «Erros»</strong> estão os teus erros lance a lance: em que set, com que marcador (o de antes do ponto) e em que ação. Um ataque bloqueado aparece à parte — o bloco delas parou a bola, e isso não é erro teu.</p>
+      <p><strong>Nos «Erros»</strong> estão os teus erros lance a lance: em que set, com que marcador (o de antes do ponto) e em que ação. Um ataque bloqueado aparece à parte — o bloco ${W().of} parou a bola, e isso não é erro teu.</p>
       <p><strong>No «Antes e agora» da época</strong>, cada bola é uma ação tua, «em cada 10»: as tuas 42 receções viram 10 bolas, na mesma proporção, para os primeiros jogos e os últimos se compararem à vista.</p>
-      <p><strong>No campo</strong>, em cima é o lado delas e em baixo o nosso. O contorno marca a tua melhor zona. Numa zona com muitas ações aparece a conta («12 de 15») em vez das bolas.</p>
-      <p><strong>Mais / menos do que costumas</strong> compara este jogo contigo própria, nos teus outros jogos. Ninguém mais entra nesta conta, e só aparece quando fizeste pelo menos ${COMPARE_MIN} ações nesse fundamento — com menos, uma bola mudava tudo.</p>
+      <p><strong>No campo</strong>, em cima é o lado ${W().of} e em baixo o nosso. O contorno marca a tua melhor zona. Numa zona com muitas ações aparece a conta («12 de 15») em vez das bolas.</p>
+      <p><strong>Mais / menos do que costumas</strong> compara este jogo contigo ${W().self}, nos teus outros jogos. Ninguém mais entra nesta conta, e só aparece quando fizeste pelo menos ${COMPARE_MIN} ações nesse fundamento — com menos, uma bola mudava tudo.</p>
       ${charts ? '<p><strong>Os gráficos</strong> mostram cada jogo, do mais antigo para o mais recente. O tracejado é a tua média. Uma bolinha vazia é um jogo com poucas ações, que não conta. Toca num ponto para veres o jogo.</p>' : ''}
     </div>
   </details>`;
@@ -1161,7 +1172,7 @@ function teamStart(run) {
   const e = run.start;
   if (e.t !== 'OPPONENT') return START_TEAM[e.t] || 'num erro nosso';
   const prev = run.startActs[run.startActs.length - 2];
-  return prev && prev.t === 'ATTACK' && prev.q === 'BLOCKED' ? 'num ataque bloqueado' : 'com um ponto delas';
+  return prev && prev.t === 'ATTACK' && prev.q === 'BLOCKED' ? 'num ataque bloqueado' : `com um ponto ${W().of}`;
 }
 function teamPatternsHTML(datas, { season = false } = {}) {
   const out = [];
@@ -1323,9 +1334,10 @@ function gameHero(data, me, avgs) {
 const THEIR_ROWS = [[1, 6, 5], [2, 3, 4]];
 const OUR_ROWS = [[4, 3, 2], [5, 6, 1]];
 const THEIR_WORDS = {
-  1: 'o fundo do campo delas, à esquerda', 6: 'o fundo do campo delas, ao meio', 5: 'o fundo do campo delas, à direita',
-  2: 'junto à rede delas, à esquerda', 3: 'junto à rede delas, ao meio', 4: 'junto à rede delas, à direita',
+  1: 'o fundo do campo {of}, à esquerda', 6: 'o fundo do campo {of}, ao meio', 5: 'o fundo do campo {of}, à direita',
+  2: 'junto à rede {of}, à esquerda', 3: 'junto à rede {of}, ao meio', 4: 'junto à rede {of}, à direita',
 };
+const theirWord = (z) => THEIR_WORDS[z].replace('{of}', W().of);
 const OUR_WORDS = {
   4: 'à frente, à esquerda', 3: 'à frente, ao meio', 2: 'à frente, à direita',
   5: 'atrás, à esquerda', 6: 'atrás, ao meio', 1: 'atrás, à direita',
@@ -1340,8 +1352,8 @@ function zoneHTML(z, cell, hl) {
 }
 function courtHTML({ their = {}, ours = {}, best = null, side }) {
   const half = (rows, cells, mine) => `<div class="sb-court__half">${rows.flat().map((z) => zoneHTML(z, cells[z], mine && z === best)).join('')}</div>`;
-  return `<div class="sb-court" role="img" aria-label="${side === 'their' ? 'O campo delas, com os teus serviços' : 'O nosso campo, com as tuas receções'}">
-      <div class="sb-court__label">Lado delas</div>
+  return `<div class="sb-court" role="img" aria-label="${side === 'their' ? `O campo ${W().of}, com os teus serviços` : 'O nosso campo, com as tuas receções'}">
+      <div class="sb-court__label">Lado ${W().of}</div>
       ${half(THEIR_ROWS, their, side === 'their')}
       <div class="sb-court__net" aria-hidden="true"></div>
       ${half(OUR_ROWS, ours, side === 'ours')}
@@ -1358,7 +1370,7 @@ function serveCourt(datas, me) {
     cells[z] = { n: o.n, good: o.won, word: 'ganhámos', dots: [...Array(o.won).fill('good'), ...Array(o.n - o.won).fill('cont')] };
   }
   const best = ZONES.filter((z) => zs[z].n >= ZONE_MIN).sort((a, b) => zs[b].won / zs[b].n - zs[a].won / zs[a].n || zs[b].n - zs[a].n)[0] || null;
-  const title = best ? `Quando serviste para ${THEIR_WORDS[best]}, ganhámos ${zs[best].won} de ${zs[best].n} pontos.` : 'Para onde serviste, e se ganhámos esse ponto.';
+  const title = best ? `Quando serviste para ${theirWord(best)}, ganhámos ${zs[best].won} de ${zs[best].n} pontos.` : 'Para onde serviste, e se ganhámos esse ponto.';
   return { title, html: courtHTML({ their: cells, best, side: 'their' }), legend: ballLegend(['good', 'cont'], { good: 'ganhámos o ponto', cont: 'perdemos o ponto' }) };
 }
 // A receção dela: onde estava e como correu. A melhor zona e, havendo uma
@@ -1609,7 +1621,7 @@ function errorsViewHTML(g, me, others) {
         ? `<strong>${errs.length} erro${errs.length === 1 ? '' : 's'}</strong> <span>em ${nActs} ações (${Math.round((errs.length / nActs) * 100)}%)</span>`
         : '<strong class="gm-errhead__zero">Nenhum erro neste jogo</strong>'}</p>
       ${errs.length ? `<p class="gm-errhead__txt">${costume ? `Costumas fazer ${costume} por jogo. ` : ''}Errar faz parte do jogo — o que vale a pena é ver <b>onde se repetem</b>, porque é isso que se treina.</p>` : ''}
-      ${blk.length ? `<p class="gm-errhead__blk">E ${blk.length} ataque${blk.length === 1 ? ' foi bloqueado' : 's foram bloqueados'}: o bloco delas parou a bola. Não conta como erro teu.</p>` : ''}
+      ${blk.length ? `<p class="gm-errhead__blk">E ${blk.length} ataque${blk.length === 1 ? ' foi bloqueado' : 's foram bloqueados'}: o bloco ${W().of} parou a bola. Não conta como erro teu.</p>` : ''}
     </section>
     ${lances.length ? `
     <div class="gm-chips" role="group" aria-label="Ver os erros de uma ação">
@@ -1641,7 +1653,7 @@ function errorsViewHTML(g, me, others) {
         }).join('')}
       </ul>
     </section>
-    <p class="gm-foot">O marcador é o de antes do ponto (nós–elas).${untyped ? ' «À rede» e «fora» só aparecem quando o treinador marca o tipo de erro.' : ''}</p>` : ''}`;
+    <p class="gm-foot">O marcador é o de antes do ponto (nós–${W().they}).${untyped ? ' «À rede» e «fora» só aparecem quando o treinador marca o tipo de erro.' : ''}</p>` : ''}`;
 }
 
 // --- A equipa ------------------------------------------------------------------
@@ -1667,8 +1679,8 @@ function teamViewHTML(data) {
   const their = sets.reduce((a, s) => a + s.their, 0);
   const used = usedCols([data]);
 
-  const won = [[ts.kill, 'Ataque', 'atk'], [ts.blk, 'Bloco', 'tblk'], [ts.ace, 'Serviço (ases)', 'ace'], [ts.oppErr, 'Erros delas', 'opp']].filter((x) => x[0]);
-  const lost = [[ts.oppPt, 'Pontos que elas fizeram', 'their'], [ts.ourErr, 'Erros nossos', 'err']].filter((x) => x[0]);
+  const won = [[ts.kill, 'Ataque', 'atk'], [ts.blk, 'Bloco', 'tblk'], [ts.ace, 'Serviço (ases)', 'ace'], [ts.oppErr, `Erros ${W().of}`, 'opp']].filter((x) => x[0]);
+  const lost = [[ts.oppPt, `Pontos que ${W().they} fizeram`, 'their'], [ts.ourErr, 'Erros nossos', 'err']].filter((x) => x[0]);
   const stack = (rows, aria) => `<div class="gm-stack" role="img" aria-label="${esc(aria)}">${rows.map(([n, , tone], i) =>
     `<span class="gm-stack__p gm-stack__p--${tone}" style="flex:${n} 0 0;--d:${(0.12 + i * 0.1).toFixed(2)}s">${n}</span>`).join('')}</div>
     <p class="gm-key">${rows.map(([n, l, tone]) => `<span><span class="gm-sw gm-sw--${tone}" aria-hidden="true"></span>${esc(l)}</span>`).join('')}</p>`;
@@ -1707,16 +1719,16 @@ function teamViewHTML(data) {
       ${funds.join('')}
     </section>` : ''}
     ${r.so + r.bp ? `<section class="sb-card">
-      <h3 class="sb-card__title">Quando elas serviam e quando servíamos nós</h3>
+      <h3 class="sb-card__title">Quando ${W().they} serviam e quando servíamos nós</h3>
       <div class="gm-phases">
-        <div class="gm-phase">${ringHTML(pct(r.soWon, r.so), 'so')}<span><strong>Elas serviam</strong>Ganhámos ${r.soWon} de ${r.so} pontos.</span></div>
+        <div class="gm-phase">${ringHTML(pct(r.soWon, r.so), 'so')}<span><strong>${W().They} serviam</strong>Ganhámos ${r.soWon} de ${r.so} pontos.</span></div>
         <div class="gm-phase">${ringHTML(pct(r.bpWon, r.bp), 'bp')}<span><strong>Servíamos nós</strong>Ganhámos ${r.bpWon} de ${r.bp} pontos.</span></div>
       </div>
     </section>` : ''}
     ${sets.length > 1 ? `<section class="sb-card">
       <h3 class="sb-card__title">Set a set</h3>
       <table class="gm-tbl no-stack">
-        <thead><tr><th scope="col">Set</th><th scope="col">Resultado</th><th scope="col">Erros nossos</th><th scope="col">Quando elas serviam</th></tr></thead>
+        <thead><tr><th scope="col">Set</th><th scope="col">Resultado</th><th scope="col">Erros nossos</th><th scope="col">Quando ${W().they} serviam</th></tr></thead>
         <tbody>${sets.map((s, i) => {
           const b = bySet[i]?.r;
           return `<tr><td><strong>${s.set}.º</strong></td>
@@ -1731,6 +1743,21 @@ function teamViewHTML(data) {
 }
 
 // --- «O meu jogo» ------------------------------------------------------------------
+//
+// "Pontos teus" só diz alguma coisa a quem ataca, serve ou bloqueia. A líbero
+// (ou quem só recebeu e defendeu) via sempre um zero a verde, como se não
+// tivesse feito nada — o defeito que já tinha tirado os pontos do topo da
+// época. A ela mostra-se o que correu bem, na régua do `QUALITY`.
+const SCORING = ['ATTACK', 'SERVICE', 'BLOCK'];
+function myHeadline(c) {
+  const scores = SCORING.some((k) => qualityOf(c, k).n);
+  if (scores) {
+    const n = playerStats(c).pts;
+    return { n, label: n === 1 ? 'ponto teu' : 'pontos teus' };
+  }
+  const n = QUALITY.reduce((a, q) => a + qualityOf(c, q.k).good, 0);
+  return { n, label: n === 1 ? 'boa ação' : 'boas ações' };
+}
 function mineViewHTML(g, me, avgs, nErr) {
   const data = g.data;
   const c = counts([data])[me.id] || {};
@@ -1742,14 +1769,14 @@ function mineViewHTML(g, me, avgs, nErr) {
         <button type="button" class="btn btn--ghost btn--sm" data-game-view="team">Ver como jogou a equipa</button>
       </section>`;
   }
-  const st = playerStats(c);
+  const head = myHeadline(c);
   const used = usedCols([data]);
   const order = QUALITY.map((q) => q.k).filter((k) => used.has(k)).sort((a, b) => qualityOf(c, b).n - qualityOf(c, a).n);
   return `
     ${gameHero(data, me, avgs)}
     <section class="gm-totals" aria-label="Os teus números neste jogo">
       <span><strong>${nActs}</strong>ações</span>
-      <span class="gm-totals--ok"><strong>${st.pts}</strong>pontos teus</span>
+      <span class="gm-totals--ok"><strong>${head.n}</strong>${esc(head.label)}</span>
       <span class="gm-totals--err"><strong>${nErr}</strong>erros</span>
       <span><strong>${played}</strong>pontos em campo</span>
     </section>
@@ -1967,6 +1994,14 @@ function jogosHTML(me) {
     return '<section class="card portal-section"><p class="portal-section__note">A carregar os jogos…</p></section>';
   }
   const games = state.myScoutGames;
+  if (!games.length && state.myScoutGamesFailed) {
+    return `
+    <section class="card portal-section">
+      <h2 class="section-title portal-section__title">Os meus jogos</h2>
+      <p class="portal-section__note">Não foi possível carregar os teus jogos — a rede pode estar fraca. Os jogos não se perderam.</p>
+      <button type="button" class="btn btn--primary btn--sm" data-scout-retry>Tentar de novo</button>
+    </section>`;
+  }
   if (!games.length) {
     return `
     <section class="card portal-section">
@@ -1987,7 +2022,7 @@ function jogosHTML(me) {
   const list = `
     <section class="card portal-section">
       <h2 class="section-title portal-section__title">Os meus jogos</h2>
-      <p class="portal-section__note">Toca num jogo para veres o que fizeste, os teus erros e a equipa. As ações das colegas não aparecem aqui.</p>
+      <p class="portal-section__note">Toca num jogo para veres o que fizeste, os teus erros e a equipa. As ações ${W().mates} não aparecem aqui.</p>
       <ul class="gm-list-games">${shown.map((g, i) => gameListRow(g, me, i)).join('')}</ul>
       ${games.length > SCOUT_VISIBLE
         ? `<button class="btn btn--link portal-section__more" data-scout-toggle type="button">
@@ -2060,6 +2095,7 @@ function lastGameCardHTML(me) {
   const others = games.slice(1).map((x) => x.data);
   const h = heroParts(data, me, others.length >= 2 ? myAverages(others, me) : null);
   const st = playerStats(c);
+  const head = myHeadline(c);
   const r = setsWon(data);
   const won = r.o > r.t;
   const wd = WEEKDAYS.find((w) => w.n === new Date(`${g.game_date}T00:00`).getDay())?.label || '';
@@ -2072,7 +2108,7 @@ function lastGameCardHTML(me) {
       </span>
       ${h ? `<strong class="gm-last__title">${esc(h.title)}</strong><span class="gm-last__sub">${esc(h.sub)}</span>` : ''}
       <span class="gm-last__foot">
-        <span>${st.pts} ponto${st.pts === 1 ? '' : 's'}</span><span aria-hidden="true">·</span>
+        <span>${head.n} ${esc(head.label.replace(/ teus?$/, ''))}</span><span aria-hidden="true">·</span>
         <span class="gm-last__err">${st.errs} erro${st.errs === 1 ? '' : 's'}</span>
         <span class="gm-last__go">Ver o meu jogo ›</span>
       </span>
@@ -2683,6 +2719,11 @@ function wire(container, me, team, { animate = false } = {}) {
   );
 
   wireCourts(container);
+  container.querySelector('[data-scout-retry]')?.addEventListener('click', () => {
+    state.myScoutGames = null;
+    state.myScoutGamesFailed = false;
+    renderPortal(container);
+  });
   container.querySelector('[data-scout-toggle]')?.addEventListener('click', () => {
     scoutShowAll = !scoutShowAll;
     renderPortal(container);
